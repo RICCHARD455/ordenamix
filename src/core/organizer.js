@@ -157,7 +157,7 @@ async function execute(plan, o, { journal, writeTags, peekTags = async () => ({}
           try {
             log({ k: 'tags', id: op.id, path: target, old: await peekTags(target, Object.keys(op.patch)) });
             await writeTags(target, op.patch);
-          } catch (e) { res.errors.push({ path: target, error: 'Etiquetas: ' + e.message }); }
+          } catch (e) { log({ k: 'notags', path: target }); res.errors.push({ path: target, error: 'Etiquetas: ' + e.message }); }
         }
         if (moving && o.mode === 'copy') { const s2 = await fsp.stat(op.to); log({ k: 'stat', to: op.to, size: s2.size, mtime: s2.mtimeMs }); }
         if (moving || tagged) res.done++; else res.skipped++;
@@ -180,12 +180,13 @@ async function undo(journal, { writeTags, trash, onProgress = () => {} }) {
   const lines = readJournal(journal);
   const copyMode = (lines[0] || {}).mode === 'copy';
   const stats = new Map(lines.filter((l) => l.k === 'stat').map((l) => [l.to, l]));
+  const notWritten = new Set(lines.filter((l) => l.k === 'notags').map((l) => l.path)); // no se llegaron a escribir
   const finished = new Set(lines.filter((l) => l.k === 'copy' || l.k === 'move').map((l) => l.to));
   const res = { restored: 0, kept: [], errors: [], moved: [], retagged: [] };
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i];
     try {
-      if (l.k === 'tags' && !copyMode) { if (fs.existsSync(l.path)) { await writeTags(l.path, l.old); res.retagged.push(l.path); res.restored++; } } else if (l.k === 'move' || (l.k === 'try' && l.op === 'move' && !finished.has(l.to) && fs.existsSync(l.to) && !fs.existsSync(l.from))) {
+      if (l.k === 'tags' && !copyMode) { if (!notWritten.has(l.path) && fs.existsSync(l.path)) { await writeTags(l.path, l.old); res.retagged.push(l.path); res.restored++; } } else if (l.k === 'move' || (l.k === 'try' && l.op === 'move' && !finished.has(l.to) && fs.existsSync(l.to) && !fs.existsSync(l.from))) {
         if (!fs.existsSync(l.to)) { if (fs.existsSync(l.from)) continue; throw new Error('El archivo ya no está donde se había dejado'); }
         await fsp.mkdir(path.dirname(l.from), { recursive: true });
         await safeMove(l.to, l.from); res.restored++; res.moved.push({ id: l.id, path: l.from });
