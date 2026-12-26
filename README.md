@@ -6,15 +6,19 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 
 ![Biblioteca](docs/biblioteca.png)
 
+![La misma biblioteca en el estilo claro](docs/claro.png)
+
 ## Qué hace
 
 - **Mide cada canción en tu PC**: BPM, tono (Camelot) e intensidad de 1 (Chill) a 6 (Explosiva).
+- **Muestra la onda de cada canción**, sacada de su audio, con graves, medios y agudos en distinto color. Tocá la onda para escuchar desde ahí.
+- **Tiene un reproductor de dos platos**: la que suena de cerca, la que sigue abajo y una lista de las que combinan por BPM y tono.
 - **Busca el año de estreno, el género y el subgénero** en Deezer, Apple Music y MusicBrainz. Con tu propia clave también usa Last.fm y Spotify.
 - **Arma las carpetas como vos quieras**: género, subgénero, año, década, época, intensidad, velocidad, artista o versión, en el orden que elijas. También podés crear carpetas propias con reglas o llenarlas a mano.
 - **Separa la música nueva y los clásicos**. Vos decidís cuántos años cuentan como nuevo o clásico.
 - **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
 - **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
-- **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive.
+- **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive. La noche entera se ve en una sola onda, con el color de cada intensidad.
 - **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Vos elegís qué va a la Papelera.
 - **Tiene usuarios**: cada persona entra con su contraseña y ve su propia biblioteca, eventos y ajustes.
 - **Avisa cuando hay una versión nueva** y la instala si le decís que sí.
@@ -39,13 +43,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.2.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.3.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.2.0.exe --repo RICCHARD455/ordenamix
+gh attestation verify .\OrdenaMix-Instalador-1.3.0.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música
@@ -63,6 +67,8 @@ Igual que con cualquier programa que mueve archivos, hacé una copia de segurida
 
 - El BPM y la intensidad son una estimación. En algunos temas el BPM puede salir a la mitad o al doble; se corrige con ÷2 y ×2.
 - La búsqueda del año original tarda alrededor de un segundo por canción, porque MusicBrainz pone ese límite.
+- Si venís de una versión anterior, tocá **Completar datos** para que las canciones ya medidas tengan su onda.
+- «Combinan» compara BPM y tono estimados: es una sugerencia, probala con el oído.
 - Los archivos WMA y los de más de 25 minutos se ordenan, pero no se miden. A los WMA y a los M4A fragmentados tampoco se les escriben datos, para no dañarlos.
 - Se deshace desde la organización más nueva hacia la más vieja. Si corregiste el año y la canción tenía la fecha completa, al deshacer vuelve solo el año.
 - Es una versión nueva: todavía hay que probarla con más bibliotecas reales. Si algo falla, abrí un *issue*.
@@ -95,7 +101,7 @@ Las mejoras son bienvenidas: abrí un *issue* o un *pull request*. Los géneros 
 
 ## Licencia
 
-[MIT](LICENSE). Usa [Electron](https://www.electronjs.org) (MIT), [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) (LGPL 2.1) y la tipografía Instrument Sans (OFL).
+[MIT](LICENSE). Usa [Electron](https://www.electronjs.org) (MIT), [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) (LGPL 2.1) y la tipografías Saira y Bricolage Grotesque (OFL).
 
 Los nombres de programas y servicios pertenecen a sus dueños. OrdenaMix no está afiliada a ninguno.
 
