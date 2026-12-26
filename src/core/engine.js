@@ -1,10 +1,11 @@
 'use strict';
 // Hilo aparte para lo pesado, así la ventana no se traba.
 const { parentPort } = require('worker_threads');
-const { readTags, writeTags, peekTags, readCover } = require('./tags');
+const { readTags, writeTags, peekTags, readCover, audioDigest } = require('./tags');
 const { findDuplicates } = require('./duplicates');
 
 const api = {
+  digest: (p) => { try { return audioDigest(p); } catch { return ''; } },
   cover: (p) => readCover(p),
   readTags: (paths) => paths.map((p) => readTags(p)),
   writeTags: ({ path, patch }) => writeTags(path, patch),

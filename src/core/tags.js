@@ -36,6 +36,16 @@ function seratoCues(file) {
   } catch { return 0; }
 }
 
+// Veces que se pasó en Serato, si el programa lo dejó guardado en el archivo.
+function playCount(file) {
+  try {
+    let v = ''; const id3 = file.getTag(TL.TagTypes.Id3v2, false); const x = file.getTag(TL.TagTypes.Xiph, false); const ap = file.getTag(TL.TagTypes.Apple, false);
+    if (id3) for (const f of id3.frames) { if (f.frameClassType === TL.Id3v2FrameClassType.UserTextInformationFrame && /^SERATO_PLAYCOUNT$/i.test(f.description || '')) v = (f.text || [])[0]; }
+    if (!v && x) v = x.getFieldFirstValue('SERATO_PLAYCOUNT'); if (!v && ap) v = (ap.getItunesStrings('com.serato.dj', 'playcount') || [])[0];
+    const n = parseInt(v, 10); return n > 0 && n < 1e6 ? n : 0;
+  } catch { return 0; }
+}
+
 function readTags(p) {
   const ext = path.extname(p).toLowerCase();
   const out = { tag: {}, dur: 0, bitrate: 0, lossless: LOSSLESS.has(ext), cues: 0 };
@@ -52,7 +62,7 @@ function readTags(p) {
       out.dur = Math.round((f.properties.durationMilliseconds || 0) / 100) / 10;
       out.bitrate = Math.round(f.properties.audioBitrate || 0);
     }
-    out.cues = seratoCues(f);
+    out.cues = seratoCues(f); out.plays = playCount(f);
   } catch (e) { out.error = 'No se pudieron leer las etiquetas: ' + String(e.message || e).slice(0, 120); } finally { try { f && f.dispose(); } catch { /* nada */ } }
   return out;
 }

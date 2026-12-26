@@ -15,6 +15,9 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 - **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
 - **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
 - **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive.
+- **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Vos elegís qué va a la Papelera.
+- **Tiene usuarios**: cada persona entra con su contraseña y ve su propia biblioteca, eventos y ajustes.
+- **Avisa cuando hay una versión nueva** y la instala si le decís que sí.
 - **Muestra los rankings** por país o género, cuáles ya tenés y cuáles te faltan.
 
 | Programa | Cómo recibe las listas |
@@ -36,13 +39,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.1.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.2.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.1.0.exe --repo USUARIO/REPOSITORIO
+gh attestation verify .\OrdenaMix-Instalador-1.2.0.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música
@@ -63,6 +66,9 @@ Igual que con cualquier programa que mueve archivos, hacé una copia de segurida
 - Los archivos WMA y los de más de 25 minutos se ordenan, pero no se miden. A los WMA y a los M4A fragmentados tampoco se les escriben datos, para no dañarlos.
 - Se deshace desde la organización más nueva hacia la más vieja. Si corregiste el año y la canción tenía la fecha completa, al deshacer vuelve solo el año.
 - Es una versión nueva: todavía hay que probarla con más bibliotecas reales. Si algo falla, abrí un *issue*.
+- La detección de malas descargas es una ayuda, no una sentencia: escuchá la canción antes de borrarla. No descubre un 192 kbps convertido a 320, y en música apagada puede no notar una mala calidad.
+- «Viejas que ya no suenan» usa la popularidad de Deezer, que puede no coincidir con lo que funciona en tu pista.
+- El usuario es de esa PC. Si te olvidás la contraseña y perdiste el código de recuperación, no hay forma de entrar.
 - Los datos de género y año dependen de lo que publica cada servicio.
 
 ## Para programadores

@@ -1,10 +1,10 @@
 'use strict';
 // Ventana oculta: decodifica el audio con el motor de Chromium y lo pasa al analizador.
-const RATE = 22050;
+const RATE = 44100; // hace falta la calidad completa para detectar malas descargas
 const workers = [0, 1].map(() => new Worker('worker.js'));
 let n = 0; const wait = new Map();
 workers.forEach((w) => { w.onmessage = ({ data }) => { const p = wait.get(data.n); wait.delete(data.n); if (data.e) p.no(new Error(data.e)); else p.ok(data.v); }; });
-const run = (pcm) => new Promise((ok, no) => { n++; wait.set(n, { ok, no }); workers[n % workers.length].postMessage({ n, pcm, rate: RATE }, [pcm.buffer]); });
+const run = (pcm) => new Promise((ok, no) => { n++; wait.set(n, { ok, no }); workers[n % workers.length].postMessage({ n, pcm, rate: RATE }, pcm.map((c) => c.buffer)); });
 
 // Chromium no abre AIFF: se arma un WAV con las mismas muestras.
 function aiffToWav(ab) {
@@ -34,10 +34,9 @@ async function analyze(job) {
   if (/^\.aif/.test(job.ext)) ab = aiffToWav(ab);
   let buf;
   try { buf = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(ab); } catch { throw new Error('El audio está dañado o el formato no es compatible'); }
-  const mono = new Float32Array(buf.length);
-  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / buf.numberOfChannels; }
+  const pcm = []; for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) pcm.push(buf.getChannelData(c).slice());
   const dur = buf.duration; buf = null;
-  return { ...(await run(mono)), dur };
+  return { ...(await run(pcm)), dur };
 }
 window.host.onJob(async (job) => {
   try { window.host.done(job.id, await analyze(job), null); } catch (e) { window.host.done(job.id, null, String(e.message || e)); }

@@ -136,3 +136,8 @@ test('eventos: nombres largos, repetidos y con % no pisan nada ajeno', () => {
   }
   fs.rmSync(T, { recursive: true });
 });
+test('cajas de dos usuarios no se pisan', () => {
+  const T = tmp(); const L = (g) => [{ folders: [g], paths: ['/x/a.mp3'] }]; const a = J.exportLists('serato', L('Rock'), { musicDir: T }); const b = J.exportLists('serato', L('Pop'), { musicDir: T, root: 'OrdenaMix Ana', owned: [] });
+  J.exportLists('serato', L('Pop2'), { musicDir: T, root: 'OrdenaMix Ana', owned: b.files }); assert.ok(a.files.every((f) => fs.existsSync(f))); J.exportLists('serato', L('Jazz'), { musicDir: T, owned: a.files });
+  assert.deepEqual(fs.readdirSync(path.join(T, '_Serato_', 'Subcrates')).sort(), ['OrdenaMix Ana%%Pop2.crate', 'OrdenaMix Ana.crate', 'OrdenaMix%%Jazz.crate', 'OrdenaMix.crate']); fs.rmSync(T, { recursive: true });
+});

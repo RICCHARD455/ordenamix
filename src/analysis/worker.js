@@ -1,5 +1,9 @@
 'use strict';
-importScripts('dsp.js');
+importScripts('dsp.js', 'quality.js');
 onmessage = ({ data }) => {
-  try { postMessage({ n: data.n, v: DSP.analyze(data.pcm, data.rate) }); } catch (e) { postMessage({ n: data.n, e: String(e.message || e) }); }
+  try {
+    const ch = data.pcm; let q = null; try { q = QUALITY.measure(ch, data.rate); } catch { q = null; }
+    let mono = ch[0]; if (ch.length > 1) { mono = new Float32Array(ch[0].length); for (const c of ch) for (let i = 0; i < c.length; i++) mono[i] += c[i] / ch.length; }
+    postMessage({ n: data.n, v: { ...DSP.analyze(mono, data.rate), q } });
+  } catch (e) { postMessage({ n: data.n, e: String(e.message || e) }); }
 };

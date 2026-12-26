@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStorage, powerSaveBlocker, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStorage, net, powerSaveBlocker, Menu, nativeTheme } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -16,6 +16,9 @@ const { norm } = require('./core/names');
 const org = require('./core/organizer');
 const dj = require('./core/djapps');
 const EV = require('./core/events');
+const { Auth } = require('./core/auth');
+const { Updater, electronFetch } = require('./core/updater');
+const { health } = require('./core/health');
 
 const pkg = require('../package.json');
 const TEST = !app.isPackaged && process.env.ORDENAMIX_TEST;
@@ -31,7 +34,9 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win; let host; let lib; let evs; let cfg; let online; let secrets = {};
-const D = () => app.getPath('userData');
+const BASE = () => app.getPath('userData');
+let auth; let damaged = false; let me = null; let updater; // me: el usuario que inició sesión
+const D = () => (!me ? path.join(BASE(), 'sin-sesion') : me.root ? BASE() : path.join(BASE(), 'usuarios', me.id));
 const jobs = {}; // trabajos en curso: { cancel }
 let plan = null; let dupGroups = []; let blocker = null;
 
@@ -47,14 +52,14 @@ const call = (fn, arg, prog, slot = 'main') => new Promise((ok, no) => { callN++
 
 /* ---------- Biblioteca ---------- */
 const S = () => cfg.data;
-const T = () => lib.data.tracks;
+const T = () => (lib ? lib.data.tracks : {});
 const newId = () => crypto.randomBytes(8).toString('hex');
 function light(t) {
   const r = resolve(t, S());
   return { id: t.id, name: t.name, dir: path.dirname(t.path), ext: t.ext, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues || 0,
     missing: !!t.missing, artist: r.artist, title: r.title, version: r.version, year: r.year, yearFrom: r.yearFrom, epoch: r.epoch, genre: r.genre, sub: r.sub, genreFrom: r.genreFrom,
     bpm: r.bpm, bpmFrom: r.bpmFrom, speed: r.speed, energy: r.energy, energyFrom: r.energyFrom, camelot: r.camelot, pop: r.pop, charts: r.charts, folder: (t.man || {}).folder || '',
-    analyzed: !!(t.an && t.an.energy), anError: (t.an && t.an.error) || '', on: t.on ? { ok: t.on.ok, reason: t.on.reason || '', sources: t.on.sources || [], years: t.on.years || {} } : null };
+    analyzed: !!(t.an && t.an.energy && t.an.q), health: health(t), plays: t.plays || 0, keep: !!(lib.data.keep || {})[t.id], anError: (t.an && t.an.error) || '', on: t.on ? { ok: t.on.ok, reason: t.on.reason || '', sources: t.on.sources || [], years: t.on.years || {} } : null };
 }
 const send = (ch, x) => { if (win && !win.isDestroyed()) win.webContents.send(ch, x); };
 let dirty = new Set(); let dirtyTimer = null;
@@ -77,7 +82,7 @@ async function job(name, label, fn) {
     if (!Object.keys(jobs).length && blocker) { powerSaveBlocker.stop(blocker); blocker = null; }
   }
 }
-const busy = (...n) => { const b = n.find((x) => jobs[x]); if (b) throw new Error('Esperá a que termine el trabajo en curso, o cancelalo'); };
+const busy = (...n) => { const b = [...n, 'trash', 'update'].find((x) => jobs[x]); if (b) throw new Error('Esperá a que termine el trabajo en curso, o cancelalo'); };
 
 const SKIP_DIR = /^(?:\$recycle\.bin|system volume information|_serato_|ordenamix respaldo|node_modules|windows|program files.*|\..*)$/i;
 const lower = (p) => path.resolve(p).toLowerCase();
@@ -109,15 +114,15 @@ const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
   for (let i = 0; i < todo.length && !stop(); i += 12) {
     const part = todo.slice(i, i + 12);
     const tags = await call('readTags', part.map((x) => x.p));
-    part.forEach(({ p, st, t }, j) => {
+    for (const [j, { p, st, t }] of part.entries()) {
       const x = tags[j]; const sameAudio = t && t.dur && Math.abs(t.dur - x.dur) < 0.5;
       const back = own(evs.data.paths, p.toLowerCase()) ? evs.data.paths[p.toLowerCase()] : ''; // la misma canción vuelve a sus eventos
       const n = t || { id: back && !known(back) ? back : newId(), added: Date.now() };
-      Object.assign(n, { path: p, name: path.basename(p), ext: path.extname(p).toLowerCase(), size: st.size, mtime: st.mtimeMs, tag: x.tag, dur: x.dur, bitrate: x.bitrate, lossless: x.lossless, cues: x.cues });
-      delete n.missing; if (t && !sameAudio) delete n.an;
+      Object.assign(n, { path: p, name: path.basename(p), ext: path.extname(p).toLowerCase(), size: st.size, mtime: st.mtimeMs, tag: x.tag, dur: x.dur, bitrate: x.bitrate, lossless: x.lossless, cues: x.cues, plays: x.plays || 0 });
+      delete n.missing; if (t && t.an) { const d = sameAudio && t.an.dig ? await call('digest', p) : ''; if (!d || d !== t.an.dig) delete n.an; } // cambió el sonido: hay que medirla de nuevo
       if (!t) added++;
       T()[n.id] = n; touch(n);
-    });
+    }
     prog(Math.min(i + 12, todo.length), todo.length, path.basename(part[0].p));
   }
   if (!stop()) for (const t of Object.values(T())) if (!seen.has(t.path.toLowerCase()) && !t.missing && (!reached.some((f) => inside(t.path, f)) || !fs.existsSync(t.path))) { t.missing = true; touch(t); }
@@ -151,15 +156,17 @@ async function analyzeOne(t) {
     host.webContents.send('host:job', { id: t.id, ext: t.ext });
   });
 }
+const cleanQ = (q) => { q = q || {}; const o = {}; for (const [k, m] of [['cutoff', 1e5], ['silent', 1], ['headSilence', 1e5], ['tailSilence', 1e5], ['maxGap', 1e5], ['clip', 1], ['glitches', 1e6]]) o[k] = NUM(q[k], 0, m); for (const k of ['wall', 'cutEnd', 'oneSide']) o[k] = q[k] === true; return o; };
 const NUM = (x, a, b) => (Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : 0);
 const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', async (prog, stop) => {
-  const list = items(ids).map((x) => x.t).filter((t) => force || !t.an);
+  const list = items(ids).map((x) => x.t).filter((t) => force || !t.an || (!t.an.q && !t.an.error));
   let done = 0; let next = 0;
   const run = async () => {
     while (next < list.length && !stop()) {
       const t = list[next++];
       const v = await analyzeOne(t);
-      t.an = v.error ? { error: v.error } : { bpm: NUM(v.bpm, 0, 300), bpmConfidence: NUM(v.bpmConfidence, 0, 1), key: String(v.key || '').slice(0, 4), camelot: String(v.camelot || '').slice(0, 4), energyScore: NUM(v.energyScore, 0, 100), energy: Math.round(NUM(v.energy, 1, 6)), loudness: NUM(v.loudness, -120, 20), fp: String(v.fp || '').slice(0, 6000) };
+      t.an = v.error ? { error: v.error } : { bpm: NUM(v.bpm, 0, 300), bpmConfidence: NUM(v.bpmConfidence, 0, 1), key: String(v.key || '').slice(0, 4), camelot: String(v.camelot || '').slice(0, 4), energyScore: NUM(v.energyScore, 0, 100), energy: Math.round(NUM(v.energy, 1, 6)), loudness: NUM(v.loudness, -120, 20), fp: String(v.fp || '').slice(0, 6000), realDur: NUM(v.dur, 0, 1e5), q: cleanQ(v.q) };
+      t.an.dig = await call('digest', t.path);
       if (!t.dur && v.dur) t.dur = Math.round(v.dur * 10) / 10;
       touch(t); prog(++done, list.length, t.name);
     }
@@ -247,7 +254,7 @@ const musicDir = () => (TEST ? path.join(TEST, 'Music') : app.getPath('music'));
 function exportNow(lists) {
   const byPath = trackInfo();
   const outDir = path.join(S().dest && fs.existsSync(S().dest) ? S().dest : path.join(app.getPath('documents'), 'OrdenaMix'), `_Listas para ${dj.APPS[S().djApp].name}`);
-  return dj.exportLists(S().djApp, lists, { info: (p) => byPath.get(p), outDir: TEST ? path.join(TEST, 'listas') : outDir, musicDir: musicDir(), seratoDir: S().seratoDir, version: pkg.version });
+  return dj.exportLists(S().djApp, lists, { info: (p) => byPath.get(p), outDir: TEST ? path.join(TEST, 'listas') : outDir, musicDir: musicDir(), seratoDir: S().seratoDir, version: pkg.version, root: me.root ? undefined : `OrdenaMix ${me.name}`, owned: (S().listFiles || {})[S().djApp] || (me.root ? undefined : []) });
 }
 async function apply(id) {
   busy('scan', 'analyze', 'online', 'undo');
@@ -271,14 +278,14 @@ async function apply(id) {
     if (o.lists && !res.cancelled) {
       const ok = new Map(res.results.map((x) => [x.id, x.path])); const by = new Map();
       for (const op of pl.ops) { if (op.dup || !ok.has(op.id)) continue; const k = op.folders.join('\u0001'); (by.get(k) || by.set(k, { folders: op.folders, paths: [] }).get(k)).paths.push(ok.get(op.id)); }
-      try { lists = exportNow([...by.values()]); lists.files = undefined; } catch (e) { res.errors.push({ path: dj.APPS[S().djApp].name, error: 'No se pudieron crear las listas: ' + e.message }); }
+      try { lists = exportNow([...by.values()]); S().listFiles = { ...S().listFiles, [S().djApp]: lists.files }; cfg.save(200); lists.files = undefined; } catch (e) { res.errors.push({ path: dj.APPS[S().djApp].name, error: 'No se pudieron crear las listas: ' + e.message }); }
     }
     lib.flush(); send('settings', pub());
     return { done: res.done, skipped: res.skipped, errors: res.errors.slice(0, 200), nErrors: res.errors.length, cancelled: res.cancelled, lists, mode: o.mode, dest: o.dest, journal: jid };
   });
 }
 async function refresh(t) {
-  try { const [x] = await call('readTags', [t.path]); const st = await fsp.stat(t.path); Object.assign(t, { tag: x.tag, cues: x.cues, size: st.size, mtime: st.mtimeMs }); delete t.missing; } catch { /* se corrige en el próximo escaneo */ }
+  try { const [x] = await call('readTags', [t.path]); const st = await fsp.stat(t.path); Object.assign(t, { tag: x.tag, cues: x.cues, plays: x.plays || 0, size: st.size, mtime: st.mtimeMs }); delete t.missing; } catch { /* se corrige en el próximo escaneo */ }
 }
 const JID = /^\d{4}-\d\d-\d\dT[\d-]+Z$/;
 function history() {
@@ -320,6 +327,18 @@ async function findDups() {
   for (const g of dupGroups) { const b = lib.data.best[g.id]; if (b && g.ids.includes(b)) g.best = b; }
   return dupGroups;
 }
+// Antes de borrar se comprueba que el archivo siga siendo el mismo que se revisó.
+const toTrash = (list) => job('trash', 'Mandando a la papelera', async (prog) => {
+  const errors = []; const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks)));
+  for (const [i, t] of list.entries()) {
+    try {
+      const st = await fsp.stat(t.path); if (st.size !== t.size || Math.abs(st.mtimeMs - t.mtime) > 2000) throw new Error('cambió');
+      await shell.trashItem(t.path); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; gone.push(t.id);
+    } catch (e) { errors.push(e.message === 'cambió' ? `${t.name} (cambió: tocá «Volver a leer»)` : t.name); }
+    prog(i + 1, list.length, t.name);
+  }
+  lib.flush(); return { errors, gone };
+});
 async function trash(ids) {
   busy('scan', 'apply', 'undo');
   const list = ids.map((i) => T()[i]).filter(Boolean); if (!list.length) return { n: 0 };
@@ -335,8 +354,7 @@ async function trash(ids) {
   if (list.some((t) => !grouped.has(t.id))) throw new Error('Volvé a buscar las repetidas antes de borrar');
   const { response } = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Mandar a la papelera'], defaultId: 0, cancelId: 0, title: 'OrdenaMix', message: `¿Mandar ${list.length} ${list.length === 1 ? 'archivo' : 'archivos'} a la papelera?`, detail: 'Los podés recuperar desde la Papelera de reciclaje. En pendrives y algunos discos externos Windows no tiene papelera; en ese caso no se borra nada.', noLink: true });
   if (response !== 1) return { n: 0, cancelled: true };
-  let n = 0; const errors = []; const gone = [];
-  for (const t of list) { try { await shell.trashItem(t.path); delete T()[t.id]; gone.push(t.id); n++; } catch { errors.push(t.name); } }
+  const { errors, gone } = await toTrash(list); const n = gone.length;
   const swap = {}; for (const g of dupGroups) { const k = T()[g.best] ? g.best : g.ids.find((i) => T()[i]); if (k) for (const i of g.ids) if (!T()[i]) swap[i] = k; }
   dupGroups = dupGroups.map((g) => ({ ...g, ids: g.ids.filter((i) => T()[i]) })).filter((g) => g.ids.length > 1);
   for (const g of dupGroups) if (!g.ids.includes(g.best)) g.best = g.ids[0];
@@ -344,6 +362,20 @@ async function trash(ids) {
   if (Object.keys(swap).length) { for (const e of evs.data.list) for (const m of e.moments) m.tracks = [...new Set(m.tracks.map((i) => swap[i] || i))]; evs.save(300); send('events', evs.data.list.map(evPub)); }
   lib.save(); send('gone', gone);
   return { n, errors, groups: dupGroups };
+}
+
+// Limpieza: manda a la papelera canciones dañadas, o viejas que ya no suenan. Siempre las elige la persona y siempre se confirma.
+async function trashPicked(ids, kind) {
+  busy('scan', 'apply', 'undo', 'analyze'); const year = new Date().getFullYear();
+  const list = [...new Set(ids)].filter(known).map((i) => T()[i]).filter((t) => { if (kind === 'bad') return ['bad', 'warn'].includes(health(t).level); const x = resolve(t, S()); return kind === 'old' && x.year && x.year <= year - 3 && !x.charts.length; });
+  if (!list.length) throw new Error('No hay nada para borrar con esa selección');
+  const inEv = list.filter((t) => evs.data.list.some((e) => e.moments.some((m) => m.tracks.includes(t.id)))).length; const cued = list.filter((t) => t.cues).length;
+  const { response } = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Mandar a la papelera'], defaultId: 0, cancelId: 0, title: 'OrdenaMix', noLink: true, message: `¿Mandar ${list.length} ${list.length === 1 ? 'canción' : 'canciones'} a la papelera?`,
+    detail: [inEv && `${inEv} ${inEv === 1 ? 'está' : 'están'} en tus eventos.`, cued && `${cued} ${cued === 1 ? 'tiene' : 'tienen'} cues de Serato.`, `Las podés recuperar desde la Papelera de reciclaje. ${dj.APPS[S().djApp].name} las va a mostrar como perdidas hasta que las saques.`].filter(Boolean).join('\n') });
+  if (response !== 1) return { n: 0, cancelled: true };
+  const { errors, gone } = await toTrash(list);
+  dupGroups = dupGroups.map((g) => ({ ...g, ids: g.ids.filter((i) => T()[i]) })).filter((g) => g.ids.length > 1); for (const g of dupGroups) if (!g.ids.includes(g.best)) g.best = g.ids[0]; dupSig = '';
+  lib.save(); send('gone', gone); return { n: gone.length, errors };
 }
 
 /* ---------- Eventos ---------- */
@@ -400,7 +432,7 @@ async function evCopy(id) {
 }
 
 /* ---------- Ajustes ---------- */
-const pub = () => ({ ...S(), keys: { lastfm: !!secrets.lastfm, spotifyId: !!secrets.spotifyId, spotifySecret: !!secrets.spotifySecret } });
+const pub = () => ({ ...S(), listFiles: undefined, keys: { lastfm: !!secrets.lastfm, spotifyId: !!secrets.spotifyId, spotifySecret: !!secrets.spotifySecret } });
 const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, n);
 const int = (v, a, b) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n ? Math.min(b, Math.max(a, n)) : 0; };
 function setSettings(p) {
@@ -411,7 +443,7 @@ function setSettings(p) {
   if ('fastMin' in p) s.fastMin = Math.max(s.slowMax + 1, int(p.fastMin, 80, 200) || 120);
   for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates']) if (k in p) s[k] = !!p[k];
   if ('country' in p && /^[a-z]{2}$/.test(p.country)) s.country = p.country;
-  if ('theme' in p && ['auto', 'dark', 'light'].includes(p.theme)) { s.theme = p.theme; nativeTheme.themeSource = p.theme === 'auto' ? 'system' : p.theme; }
+  if ('theme' in p && ['auto', 'dark', 'light'].includes(p.theme)) { s.theme = p.theme; themeNow(p.theme); auth.store.data.theme = p.theme; auth.store.flush(); }
   if ('djApp' in p && own(dj.APPS, p.djApp)) s.djApp = p.djApp;
   if (Array.isArray(p.custom)) {
     s.custom = p.custom.slice(0, 200).map((c) => ({ id: /^[a-z0-9]{4,32}$/.test(c.id) ? c.id : newId(), name: str(c.name, 80), genres: (Array.isArray(c.genres) ? c.genres : []).slice(0, 30).map((g) => str(g, 60)), yearFrom: int(c.yearFrom, 1900, 2100), yearTo: int(c.yearTo, 1900, 2100), energyFrom: int(c.energyFrom, 1, 6), energyTo: int(c.energyTo, 1, 6), bpmFrom: int(c.bpmFrom, 40, 250), bpmTo: int(c.bpmTo, 40, 250), artist: str(c.artist, 80), version: str(c.version, 20), charts: !!c.charts })).filter((c) => c.name);
@@ -437,19 +469,47 @@ function edit(ids, m) {
   if ('folder' in m) p.folder = S().custom.some((c) => c.id === m.folder) ? m.folder : '';
   for (const id of ids) { const t = T()[id]; if (t) { t.man = { ...(t.man || {}), ...p }; for (const k of Object.keys(t.man)) if (!t.man[k]) delete t.man[k]; touch(t); } }
 }
-const newer = (a, b) => { const A = a.split('.').map(Number); const B = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) > (B[i] || 0); return false; };
-async function checkUpdate() {
-  const slug = pkg.repoSlug; if (!/^[\w.-]+\/[\w.-]+$/.test(slug || '')) return { none: true };
-  const d = await online.json(`https://api.github.com/repos/${slug}/releases/latest`);
-  const v = String(d.tag_name || '').replace(/^v/, '');
-  return /^\d+\.\d+\.\d+$/.test(v) && newer(v, pkg.version) ? { version: v, url: `https://github.com/${slug}/releases/latest` } : { latest: true };
+let found = null;
+async function checkUpdate() { found = await updater.check(); return found ? { ...found } : { latest: true }; }
+async function installUpdate() {
+  busy('scan', 'apply', 'undo', 'copy', 'analyze', 'online'); if (!found || !found.canInstall) throw new Error('Esta versión se baja desde la página');
+  const f = await job('update', 'Bajando la actualización', (prog, stop) => updater.download((a, b) => prog(Math.round(a / 1e6), Math.round(b / 1e6), 'MB'), stop));
+  busy('scan', 'apply', 'undo', 'copy', 'analyze', 'online', 'dups'); flushAll(); await updater.verify(f.file);
+  if (TEST) return { file: f.file };
+  await new Promise((ok, no) => { const c = require('child_process').spawn(f.file, [], { detached: true, stdio: 'ignore' }); c.once('error', () => no(new Error('Windows no dejó abrir el instalador. Bajalo desde la página de la versión.'))); c.once('spawn', () => { c.unref(); ok(); }); });
+  setTimeout(() => app.quit(), 600); return { started: true };
+}
+
+/* ---------- Usuarios ---------- */
+const flushAll = () => { try { cfg && cfg.flush(); lib && lib.flush(); evs && evs.flush(); } catch { /* nada */ } };
+const themeNow = (t) => { nativeTheme.themeSource = t === 'auto' ? 'system' : t === 'light' ? 'light' : 'dark'; };
+const sessFile = () => path.join(BASE(), 'sesion.bin'); let token = '';
+async function openProfile(a) {
+  me = a; await fsp.mkdir(D(), { recursive: true });
+  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', theme: 'dark', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
+  lib = new Store(path.join(D(), 'biblioteca.json'), { tracks: {}, charts: {}, ignored: [], best: {}, keep: {} });
+  evs = new Store(path.join(D(), 'eventos.json'), { list: [], paths: {} });
+  secrets = {}; await loadSecrets(); online.spToken = null; plan = null; dupGroups = []; dupSig = ''; auth.store.data.last = a.id; auth.store.data.theme = S().theme; auth.store.flush(); themeNow(S().theme);
+  return { user: { id: a.id, name: a.name } };
+}
+async function keepSession(a) { try { if (!(await safeStorage.isAsyncEncryptionAvailable())) return; token = auth.remember(a); await fsp.writeFile(sessFile(), await safeStorage.encryptStringAsync(token)); } catch { token = ''; } }
+async function dropSession() { if (token) auth.forget(token); token = ''; await fsp.rm(sessFile(), { force: true }); }
+async function resumeSession() { try { const t = (await safeStorage.decryptStringAsync(await fsp.readFile(sessFile()))).result; const a = auth.resume(t); if (a) { token = t; await openProfile(a); } } catch { /* sin sesión guardada */ } }
+const authApi = {
+  session: () => ({ user: me ? { id: me.id, name: me.name } : null, accounts: auth.names(), last: auth.store.data.last || '', theme: auth.store.data.theme || 'dark', damaged: damaged || !!auth.store.data.lost, folder: damaged || auth.store.data.lost ? BASE() : '', had: !auth.list.length && fs.existsSync(path.join(BASE(), 'biblioteca.json')) }),
+  signUp: async (n, p, keep) => { if (me) throw new Error('Cerrá la sesión primero'); const { account, code } = await auth.create(n, p, { adopt: !damaged && !auth.store.data.lost }); damaged = false; auth.store.data.lost = false; auth.store.flush(); if (keep) await keepSession(account); await openProfile(account); return { code }; },
+  signIn: async (id, p, keep) => { if (me) throw new Error('Cerrá la sesión primero'); const a = await auth.login(String(id), p); await dropSession(); if (keep) await keepSession(a); await openProfile(a); return true; },
+  recover: async (id, c, p) => { if (me) throw new Error('Cerrá la sesión primero'); const { account, code } = await auth.recover(String(id), c, p); await dropSession(); await openProfile(account); return { code }; },
+};
+async function signOut() {
+  busy('scan', 'analyze', 'online', 'apply', 'undo', 'copy', 'dups'); await dropSession(); clearTimeout(dirtyTimer); dirtyTimer = null; dirty = new Set(); flushAll(); me = null; cfg = lib = evs = null; secrets = {}; plan = null; dupGroups = []; dupSig = ''; covers.clear(); coverBytes = 0; return true;
 }
 const EXT_OK = /^https:\/\/(?:www\.deezer\.com|music\.apple\.com|github\.com|www\.last\.fm|developer\.spotify\.com)\//;
 
 /* ---------- Puerta entre la ventana y el sistema ---------- */
 const isIds = (x) => x === null || x === undefined || (Array.isArray(x) && x.length <= 200000 && x.every((i) => typeof i === 'string' && /^[0-9a-f]{16}$/.test(i)));
 const api = {
-  state: () => ({ events: evs.data.list.map(evPub), templates: EV.TEMPLATES, settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
+  state: () => ({ events: evs.data.list.map(evPub), templates: EV.TEMPLATES, settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, user: { id: me.id, name: me.name }, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
   addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
   removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
   pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
@@ -471,7 +531,10 @@ const api = {
   show: (id) => { const t = own(T(), id) && T()[id]; if (t) shell.showItemInFolder(t.path); },
   openDest: () => { if (S().dest && fs.existsSync(S().dest)) return shell.openPath(S().dest); return ''; },
   link: (u) => { if (typeof u === 'string' && EXT_OK.test(u)) return shell.openExternal(u); return null; },
-  update: () => checkUpdate(),
+  update: () => checkUpdate(), updateInstall: () => installUpdate(),
+  newCode: (p) => auth.newRecovery(me.id, p),
+  signOut: () => signOut(), changePass: async (o, n) => { await auth.change(me.id, o, n); if (token) { await dropSession(); await keepSession(me); } return true; },
+  trashPicked: (ids, k) => trashPicked(ids, k), keepSong: (ids, on) => { lib.data.keep = lib.data.keep || {}; for (const i of ids) if (known(i)) { if (on) lib.data.keep[i] = 1; else delete lib.data.keep[i]; touch(T()[i]); } },
   evSave: (e) => evSave(e), evSuggest: (e, m, s) => evSuggest(e, m, s), evSend: (id) => evSend(id), evCopy: (id) => evCopy(id),
   evDelete: (id) => { evGet(id); evs.data.list = evs.data.list.filter((x) => x.id !== id); evs.save(300); },
 };
@@ -492,8 +555,10 @@ function exportOnlyChart(name, paths) {
 ipcMain.handle('api', async (e, name, ...args) => {
   // Solo la ventana principal, con la página propia, puede pedir cosas.
   if (!win || e.sender !== win.webContents || !e.senderFrame || !e.senderFrame.url.startsWith('app://ui/')) return { error: 'No permitido' };
+  if (Object.hasOwn(authApi, name)) { try { return { ok: await authApi[name](...args) }; } catch (err) { return { error: String((err && err.message) || err) }; } }
+  if (!me) return { error: 'Iniciá sesión para seguir' };
   if (!Object.hasOwn(api, name)) return { error: 'Función desconocida' };
-  if (['analyze', 'online', 'trash', 'edit', 'notDup'].includes(name) && !isIds(args[0])) return { error: 'Datos inválidos' };
+  if (['analyze', 'online', 'trash', 'edit', 'notDup', 'trashPicked', 'keepSong'].includes(name) && !isIds(args[0])) return { error: 'Datos inválidos' };
   if (name === 'plan' && !isIds(args[1])) return { error: 'Datos inválidos' };
   try { return { ok: await api[name](...args) }; } catch (err) { return { error: String((err && err.message) || err) }; }
 });
@@ -548,23 +613,27 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(?:app|media|devtools|blob|data):/.test(d.url) }));
   for (const ss of [session.defaultSession, session.fromPartition('servicios')]) { ss.setSpellCheckerLanguages([]); ss.setSpellCheckerEnabled(false); }
   serve(session.defaultSession);
-  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', theme: 'dark', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
-  lib = new Store(path.join(D(), 'biblioteca.json'), { tracks: {}, charts: {}, ignored: [], best: {} });
-  evs = new Store(path.join(D(), 'eventos.json'), { list: [], paths: {} });
-  await loadSecrets(); startEngine(); startEngine('covers');
+  const af = path.join(BASE(), 'cuentas.json'); const readable = (f) => { try { return Array.isArray(JSON.parse(fs.readFileSync(f, 'utf8')).accounts); } catch { return false; } };
+  const users = path.join(BASE(), 'usuarios');
+  damaged = ![af, af + '.bak'].some(readable) && ([af, af + '.bak'].some((f) => fs.existsSync(f)) || (fs.existsSync(users) && fs.readdirSync(users).length > 0));
+  if (damaged) for (const f of [af, af + '.bak']) try { fs.copyFileSync(f, `${f}.danado-${Date.now()}`); } catch { /* no estaba */ }
+  auth = new Auth(new Store(af, { accounts: [], last: '', theme: 'dark', lost: damaged }));
+  startEngine(); startEngine('covers');
   const netSession = session.fromPartition('servicios');
-  online = new Online({ fetch: (u, o) => netSession.fetch(u, o), userAgent: `OrdenaMix/${pkg.version} (${pkg.repoSlug ? 'https://github.com/' + pkg.repoSlug : 'app de escritorio para DJs'})`, keys: () => secrets, country: () => S().country });
+  online = new Online({ fetch: (u, o) => netSession.fetch(u, o), userAgent: `OrdenaMix/${pkg.version} (${pkg.repoSlug ? 'https://github.com/' + pkg.repoSlug : 'app de escritorio para DJs'})`, keys: () => secrets, country: () => (cfg ? S().country : 'ar') });
   if (TEST && global.__mockFetch) online.fetch = global.__mockFetch;
-  nativeTheme.themeSource = S().theme === 'auto' ? 'system' : S().theme === 'light' ? 'light' : 'dark';
+  updater = new Updater({ fetch: TEST && global.__mockFetch ? global.__mockFetch : electronFetch(net, netSession), slug: pkg.repoSlug, current: pkg.version, dir: path.join(app.getPath('temp'), 'ordenamix-actualizacion'), portable: !!process.env.PORTABLE_EXECUTABLE_FILE, platform: TEST ? 'win32' : process.platform });
+  Promise.resolve().then(() => updater.clean()).catch(() => {});
+  themeNow(auth.store.data.theme); await resumeSession();
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#101c24' : '#f3f6f7', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
-    if (jobs.apply || jobs.undo) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }
+    if (jobs.apply || jobs.undo || jobs.copy || jobs.trash) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }
   });
   win.on('closed', () => { win = null; app.quit(); });
   win.loadURL('app://ui/index.html');
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-app.on('will-quit', () => { try { cfg && cfg.flush(); lib && lib.flush(); evs && evs.flush(); } catch { /* nada */ } });
+app.on('will-quit', () => { flushAll(); });
 app.on('window-all-closed', () => app.quit());

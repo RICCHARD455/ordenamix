@@ -34,20 +34,20 @@ const app = () => I.apps.find((a) => a.id === I.settings.djApp);
 /* ---------- Navegación ---------- */
 const ICON = {
   biblioteca: 'M4 5h16M4 10h10M4 15h7M17 11v7M17 11l3-1M15.2 18a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 0 0-3.6 0', eventos: 'M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1M8 3.5V8M16 3.5V8M4 11h16M9.5 15.5l1.8 1.8 3.4-3.6',
-  organizar: 'M3.5 7a1 1 0 0 1 1-1H9l2 2.5h8.5a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM12 12v4M10 14h4', repetidas: 'M9 9h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1M5 15H4.6A1 1 0 0 1 4 14V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5',
+  organizar: 'M3.5 7a1 1 0 0 1 1-1H9l2 2.5h8.5a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM12 12v4M10 14h4', limpieza: 'M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5', repetidas: 'M9 9h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1M5 15H4.6A1 1 0 0 1 4 14V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5',
   rankings: 'M5 20v-6M12 20V4M19 20v-10', historial: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4 9M4 4.5V9h4.5M12 8v4.5l3 1.8', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 7m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M9 17m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
   mas: 'M12 5v14M5 12h14', tilde: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', sube: 'M12 19V5M6 11l6-6 6 6', baja: 'M12 5v14M6 13l6 6 6-6', vuelve: 'M19 12H5M11 6l-6 6 6 6', magia: 'M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8zM19 16v4M17 18h4', lapiz: 'M5 19l1-4L16 5l3 3L9 18z', manija: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', volumen: 'M5 10v4h3l4 3.5v-11L8 10zM15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10',
 };
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICON[n]); s.append(p); return s; };
 const icBtn = (n, label, fn, a = {}) => h('button', { type: 'button', class: 'ico', 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(e); }, ...a }, icon(n));
-const VIEWS = { biblioteca: ['Biblioteca', vLibrary], eventos: ['Eventos', vEvents], organizar: ['Organizar', vOrganize], repetidas: ['Repetidas', vDups], rankings: ['Rankings', vCharts], historial: ['Historial', vHistory], ajustes: ['Ajustes', vSettings] };
+const VIEWS = { biblioteca: ['Biblioteca', vLibrary], eventos: ['Eventos', vEvents], organizar: ['Organizar', vOrganize], limpieza: ['Limpieza', vClean], rankings: ['Rankings', vCharts], historial: ['Historial', vHistory], ajustes: ['Ajustes', vSettings] };
 function nav() {
-  const c = { biblioteca: st.tracks.size, eventos: st.events.length, repetidas: st.dups ? st.dups.filter((g) => g.sure).length : 0 };
+  const c = { biblioteca: st.tracks.size, eventos: st.events.length, limpieza: badOnes().filter((t) => t.health.level === 'bad').length + (st.dups ? st.dups.filter((g) => g.sure).length : 0) };
   const soon = upcoming().slice(0, 4);
   add($('#nav').replaceChildren() || $('#nav'),h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'),
     ...Object.entries(VIEWS).map(([k, [n]]) => h('button', { type: 'button', class: 'ir', 'aria-current': st.view === k ? 'page' : null, onclick: () => { if (k === 'eventos') st.ev = null; go(k); } }, icon(k), h('span', null, n), c[k] ? h('span', { class: 'cant' }, N(c[k])) : null)),
     soon.length ? h('div', { class: 'prox' }, h('h2', null, 'Próximos eventos'), soon.map((e) => h('button', { type: 'button', onclick: () => { st.ev = e.id; go('eventos'); } }, h('b', null, e.name), h('span', null, dateText(e.date, { weekday: 'short', day: 'numeric', month: 'short' }))))) : '',
-    h('div', { class: 'pie' }, `Versión ${I.version}`));
+    h('div', { class: 'pie' }, h('b', null, I.user.name), btn('Cerrar sesión', signOut, 'link'), h('div', null, `Versión ${I.version}`)));
 }
 function go(v) { st.view = v; render(); $('#main').focus({ preventScroll: true }); }
 function render(keep) {
@@ -355,13 +355,52 @@ function toEventDialog(ids) {
   dialog('Sumar a un evento', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Evento', s), h('label', { class: 'ancho' }, 'Momento', mo)), 'Sumar canciones', async () => { const e = st.events.find((x) => x.id === s.value); const x = e.moments.find((y) => y.id === mo.value); const n = ids.filter((i) => !x.tracks.includes(i)); x.tracks.push(...n); await saveEv(e, false); toast(n.length ? `Sumé ${pl(n.length, 'canción', 'canciones')} a ${e.name}` : 'Ya estaban en ese momento'); });
 }
 
+/* ---------- Limpieza ---------- */
+const badOnes = () => [...st.tracks.values()].filter((t) => !t.missing && !t.keep && (t.health.level === 'bad' || t.health.level === 'warn'));
+const inEvents = () => new Set(st.events.flatMap((e) => e.moments.flatMap((x) => x.tracks)));
+function oldOnes() {
+  const o = st.oldq || (st.oldq = { years: 10, pop: 35 }); const ev = inEvents(); const out = []; let unknown = 0;
+  for (const t of st.tracks.values()) {
+    if (t.missing || t.keep || !t.year || t.year > I.year - o.years) continue;
+    if (!t.on || !t.on.ok || !t.on.sources.some((x) => x === 'Deezer' || x === 'Spotify')) { unknown++; continue; }
+    if (t.pop <= o.pop && !t.charts.length && !t.folder && !ev.has(t.id)) out.push(t);
+  }
+  return { list: out.sort((a, b) => a.pop - b.pop || a.year - b.year), unknown };
+}
+function vClean(m) {
+  const tab = st.tab || (st.tab = 'mal'); const bad = badOnes(); const old = oldOnes(); const rep = st.dups ? st.dups.filter((g) => g.sure).length : null;
+  m.append(h('header', { class: 'cab' }, h('div', null, h('h1', null, 'Limpieza'), h('p', null, 'Encontrá lo que sobra en tu música. Nada se borra solo: lo elegís vos y va a la Papelera.'))),
+    h('div', { class: 'chips tabs', role: 'group', 'aria-label': 'Qué limpiar' }, [['mal', 'Mal descargadas', bad.length], ['rep', 'Repetidas', rep], ['old', 'Viejas que ya no suenan', old.list.length]].map(([k, n, c]) => h('button', { type: 'button', 'aria-pressed': String(tab === k), onclick: () => { st.tab = k; st.pick = null; render(); } }, n, c ? h('span', { class: 'c' }, N(c)) : null))));
+  if (tab === 'rep') return vDups(m);
+  const c = h('div', { class: 'cuerpo' }); m.append(c);
+  if (!st.tracks.size) { c.append(h('p', { class: 'suave' }, 'Primero agregá tu música desde Biblioteca.')); return; }
+  const list = tab === 'mal' ? bad.sort((a, b) => (a.health.level === 'bad' ? 0 : 1) - (b.health.level === 'bad' ? 0 : 1)) : old.list; const ids = new Set(list.map((t) => t.id));
+  const pick = st.pick && st.pick.tab === tab ? st.pick.set : new Set(); for (const i of pick) if (!ids.has(i)) pick.delete(i); st.pick = { tab, set: pick };
+  if (tab === 'mal') { const miss = [...st.tracks.values()].filter((t) => !t.missing && !t.analyzed && !t.anError).length; if (miss) c.append(h('p', { class: 'aviso' }, `Falta revisar el sonido de ${pl(miss, 'canción', 'canciones')}. `, btn('Revisar ahora', () => runAnalyze(null).then(() => render(true)), 'link'))); } else {
+    const o = st.oldq; const S_ = (l, k, opts) => h('label', null, l, h('select', { onchange: (e) => { o[k] = Number(e.target.value); st.pick = null; render(true); } }, opts.map(([v, n]) => h('option', { value: v, selected: v === o[k] }, n))));
+    c.append(h('div', { class: 'campos crit' }, S_('Salieron hace más de', 'years', [[5, '5 años'], [10, '10 años'], [15, '15 años'], [20, '20 años'], [30, '30 años']]), S_('Se escuchan', 'pop', [[15, 'Casi nada'], [35, 'Poco'], [50, 'Algo']])), h('p', { class: 'suave' }, 'No aparecen las que están en un ranking, en un evento o en una de tus carpetas. La popularidad es la de Deezer: un tema puede ser poco escuchado ahí y funcionar igual en tu pista.'));
+    if (old.unknown) c.append(h('p', { class: 'suave nota' }, `${pl(old.unknown, 'canción vieja no tiene', 'canciones viejas no tienen')} popularidad conocida, así que no se incluyen.`)); }
+  if (!list.length) { c.append(h('p', { class: 'nada' }, tab === 'mal' ? 'No encontré canciones mal descargadas.' : 'No hay canciones con esas condiciones.')); return; }
+  const cnt = h('b'); const act = h('div', { class: 'acc quieta' }); const max = 400; const shown = list.slice(0, max);
+  const all = h('input', { type: 'checkbox', 'aria-label': 'Elegir todas', onchange: () => { if (all.checked) shown.forEach((t) => pick.add(t.id)); else pick.clear(); rows_.querySelectorAll('input').forEach((i) => { i.checked = pick.has(i.dataset.id); }); upd(); } });
+  const del = btn('Mandar a la papelera', () => guard(async () => { const r = await call('trashPicked', [...pick], tab === 'mal' ? 'bad' : 'old'); if (r.cancelled) return; toast(r.errors.length ? `Quedaron ${N(r.errors.length)} sin borrar: ${r.errors.slice(0, 2).join(', ')}` : `${pl(r.n, 'canción', 'canciones')} en la papelera`, r.errors.length > 0); }));
+  const keep = btn('Conservar', () => guard(async () => { const l = [...pick]; await call('keepSong', l, true); for (const i of l) st.tracks.get(i).keep = true; st.pick = null; render(true); toast(`No vuelvo a marcar ${l.length === 1 ? 'esa canción' : 'esas canciones'}`, false, ['Deshacer', () => { call('keepSong', l, false); for (const i of l) if (st.tracks.has(i)) st.tracks.get(i).keep = false; render(true); }]); }));
+  const save = tab === 'mal' ? btn('Guardar lista para volver a bajarlas', () => guard(async () => { if (await call('saveMissing', 'mal', list.filter((t) => pick.has(t.id)).map((t) => `${t.artist || 'Artista desconocido'} - ${t.title || t.name}`))) toast('Lista guardada'); })) : null;
+  const upd = () => { const n = pick.size; const sz = list.filter((t) => pick.has(t.id)).reduce((a, t) => a + t.size, 0); cnt.textContent = n ? `${pl(n, 'elegida', 'elegidas')}, ${size(sz)}` : 'Ninguna elegida'; for (const b of [del, keep, save]) if (b) b.disabled = !n; all.checked = n > 0 && n === shown.length; };
+  const ev = inEvents();
+  const rows_ = h('div', { class: 'limpia' }, shown.map((t) => h('div', { class: 'sucia' }, h('input', { type: 'checkbox', checked: pick.has(t.id), 'data-id': t.id, 'aria-label': `Elegir ${t.title || t.name}`, onchange: (e) => { if (e.target.checked) pick.add(t.id); else pick.delete(t.id); upd(); } }), playBtn(t), h('div', { class: 'tt' }, h('b', null, t.title || t.name), h('span', { title: `${t.dir}\n${t.name}` }, t.artist || t.dir)),
+    tab === 'mal' ? h('div', { class: 'por' }, t.health.issues.map((x) => h('div', { class: x.level === 'bad' ? 'mal' : '' }, x.text)), t.cues || ev.has(t.id) ? h('div', { class: 'suave' }, [ev.has(t.id) && 'Está en un evento', t.cues && 'Tiene cues'].filter(Boolean).join('. ')) : null) : h('div', { class: 'por' }, h('div', null, `Es de ${t.year}`), h('div', { class: 'suave' }, [`Popularidad ${t.pop} de 100`, t.plays && `la pasaste ${pl(t.plays, 'vez', 'veces')}`, t.cues && 'tiene cues'].filter(Boolean).join(', '))),
+    h('span', { class: 'num suave' }, `${dur(t.dur)}, ${t.lossless ? t.ext.slice(1).toUpperCase() : `${t.bitrate} kbps`}`))));
+  act.append(all, cnt, ...[save, keep, del].filter(Boolean)); c.append(act, rows_); if (list.length > max) c.append(h('p', { class: 'suave' }, `Se muestran ${max} de ${N(list.length)}.`)); upd();
+}
+
 /* ---------- Repetidas ---------- */
 function vDups(m) {
   const search = () => guard(async () => { st.dups = await call('dups'); render(); });
   const g = st.dups; const sure = g ? g.filter((x) => x.sure) : []; const maybe = g ? g.filter((x) => !x.sure) : [];
   const extra = sure.flatMap((x) => x.ids.filter((i) => i !== x.best)).filter((i) => st.tracks.has(i)); const sz = extra.reduce((a, i) => a + st.tracks.get(i).size, 0);
   const del = (ids) => guard(async () => { const r = await call('trash', ids); if (r.cancelled) return; st.dups = r.groups || st.dups; if (r.errors && r.errors.length) toast(`No se pudieron mandar a la papelera: ${r.errors.slice(0, 3).join(', ')}`, true); else if (r.n) toast(`${pl(r.n, 'archivo', 'archivos')} en la papelera`); render(); });
-  m.append(h('header', { class: 'cab' }, h('div', null, h('h1', null, 'Repetidas'), h('p', null, g ? (sure.length ? `${pl(sure.length, 'canción repetida', 'canciones repetidas')}. Si dejás solo la mejor copia liberás ${size(sz)}.` : 'No hay canciones repetidas.') : 'Encuentra archivos iguales, la misma canción en distinta calidad y el mismo audio con otro nombre.')), h('div', { class: 'fila' }, btn(g ? 'Buscar de nuevo' : 'Buscar repetidas', search, g ? '' : 'pri', { disabled: !st.tracks.size }), extra.length ? btn('Mandar las sobrantes a la papelera', () => del(extra), 'pel') : null)));
+  m.append(h('header', { class: 'cab sub' }, h('div', null, h('p', null, g ? (sure.length ? `${pl(sure.length, 'canción repetida', 'canciones repetidas')}. Si dejás solo la mejor copia liberás ${size(sz)}.` : 'No hay canciones repetidas.') : 'Encuentra archivos iguales, la misma canción en distinta calidad y el mismo audio con otro nombre.')), h('div', { class: 'fila' }, btn(g ? 'Buscar de nuevo' : 'Buscar repetidas', search, g ? '' : 'pri', { disabled: !st.tracks.size }), extra.length ? btn('Mandar las sobrantes a la papelera', () => del(extra), 'pel') : null)));
   const unm = [...st.tracks.values()].filter((t) => !t.analyzed && !t.anError).length; const c = h('div', { class: 'cuerpo' }); m.append(c);
   if (unm) c.append(h('p', { class: 'aviso' }, `Faltan medir ${pl(unm, 'canción', 'canciones')}. Sin eso no se puede comparar el audio, solo los nombres. `, btn('Medir ahora', () => runAnalyze(null).then(search), 'link')));
   const copy = (x, id) => { const t = st.tracks.get(id); if (!t) return null; const best = id === x.best; return h('div', { class: 'copia' + (best ? ' mejor' : '') }, playBtn(t), best ? h('span', { class: 'bien' }, 'Se queda') : x.sure ? btn('Conservar', () => guard(async () => { await call('bestDup', x.id, id); x.best = id; render(); }), 'link') : h('span'), h('div', null, h('div', null, t.name), h('div', { class: 'ruta' }, t.dir)), h('span', { class: 'suave num' }, [t.lossless ? t.ext.slice(1).toUpperCase() + ' sin pérdida' : `${t.ext.slice(1).toUpperCase()} ${t.bitrate} kbps`, dur(t.dur), size(t.size), t.cues ? pl(t.cues, 'cue', 'cues') : ''].filter(Boolean).join(', '))); };
@@ -403,23 +442,64 @@ function vSettings(m) {
   const key = (k, t) => { const i = h('input', { type: 'password', autocomplete: 'off', placeholder: s.keys[k] ? 'Guardada' : 'Pegar acá' }); return h('label', { class: 'ancho' }, t, h('span', { class: 'fila junta' }, i, btn('Guardar', () => guard(async () => { I.settings = await call('keys', { [k]: i.value }); toast(i.value ? 'Clave guardada' : 'Clave eliminada'); render(); })))); };
   m.append(h('header', { class: 'cab' }, h('h1', null, 'Ajustes')), h('div', { class: 'cuerpo dos' }, h('div', null,
     h('section', { class: 'sec' }, h('h2', null, 'Programa de DJ'), h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Mezclo con', appSelect())), h('p', { class: 'suave' }, app().how), s.djApp === 'serato' ? h('div', { class: 'fila' }, h('span', { class: 'suave' }, s.seratoDir || 'Carpeta _Serato_: la de siempre, en Música'), btn('Cambiar', () => guard(async () => { I.settings = await call('pickSerato'); render(); }), 'link')) : null),
+    h('section', { class: 'sec' }, h('h2', null, 'Tu usuario'), h('p', null, I.user.name), h('div', { class: 'fila' }, btn('Cambiar contraseña', passDialog), btn('Generar código de recuperación nuevo', codeDialog), btn('Cerrar sesión', signOut))),
     h('section', { class: 'sec' }, h('h2', null, 'Apariencia'), h('div', { class: 'chips' }, [['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Como Windows']].map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(s.theme === v), onclick: () => save({ theme: v }).then(theme) }, n)))),
     h('section', { class: 'sec' }, h('h2', null, 'Carpetas de música'), s.folders.map((f) => h('div', { class: 'fila' }, h('span', null, f), btn('Quitar de la lista', () => guard(async () => { I.settings = await call('removeFolder', f); render(); }), 'link'))), btn('Agregar carpeta', addFolder)),
     h('section', { class: 'sec' }, h('h2', null, 'Qué es nuevo, clásico, lento o rápido'), h('div', { class: 'campos' }, h('label', null, 'Es nueva si salió en los últimos (años)', num('newYears', 1, 10)), h('label', null, 'Es un clásico después de (años)', num('classicAge', 5, 60)), h('label', null, 'Es lenta debajo de (BPM)', num('slowMax', 60, 130)), h('label', null, 'Es rápida desde (BPM)', num('fastMin', 80, 200)))),
     h('section', { class: 'sec' }, h('h2', null, 'De dónde salen los datos'), chk('trustTagBpm', 'Usar el BPM que ya trae la canción', 'Si tu programa de DJ ya la analizó, suele ser el mejor dato.'), chk('trustTagGenre', 'Tener en cuenta el género que ya trae la canción', 'Desactivalo si tus archivos vienen con géneros mal puestos.'), chk('precise', 'Buscar el año de estreno original', 'Suma MusicBrainz para no confundir compilados y reediciones. Tarda alrededor de un segundo por canción.'), h('div', { class: 'campos' }, h('label', null, 'País para buscar', h('select', { onchange: (e) => save({ country: e.target.value }) }, COUNTRIES.map(([v, n]) => h('option', { value: v, selected: v === s.country }, n))))))),
   h('div', null,
     h('section', { class: 'sec' }, h('h2', null, 'Servicios conectados'), h('p', null, 'Deezer, Apple Music y MusicBrainz funcionan sin cuenta. Podés sumar estos con tu propia clave gratuita de desarrollador:'), h('div', { class: 'campos' }, key('lastfm', 'Clave de Last.fm (mejora los subgéneros)'), key('spotifyId', 'Spotify: Client ID'), key('spotifySecret', 'Spotify: Client Secret')), h('p', { class: 'suave' }, 'Spotify pide una cuenta Premium para dar claves. Se guardan cifradas en esta PC.'), h('div', { class: 'fila' }, btn('Pedir clave de Last.fm', () => call('link', 'https://www.last.fm/api/account/create'), 'link'), btn('Pedir clave de Spotify', () => call('link', 'https://developer.spotify.com/dashboard'), 'link'))),
-    h('section', { class: 'sec' }, h('h2', null, 'Privacidad'), h('p', null, 'Tu música nunca sale de la PC. Para buscar datos se envía solamente el nombre del artista y de la canción. No hay cuentas, publicidad ni estadísticas de uso.')),
-    h('section', { class: 'sec' }, h('h2', null, 'Actualizaciones'), h('p', null, `Tenés la versión ${I.version}.`), btn('Buscar actualizaciones', () => guard(async () => { const r = await call('update'); if (r.version) { toast(`Hay una versión nueva: ${r.version}`); call('link', r.url); } else toast(r.none ? 'Esta copia no está vinculada a una página de descargas' : 'Tenés la última versión'); }))))));
+    h('section', { class: 'sec' }, h('h2', null, 'Privacidad'), h('p', null, 'Tu música nunca sale de la PC. Para buscar datos se envía solamente el nombre del artista y de la canción. Tu usuario y tu contraseña existen solo en esta PC. No hay publicidad ni estadísticas de uso.')),
+    h('section', { class: 'sec' }, h('h2', null, 'Actualizaciones'), h('p', null, `Tenés la versión ${I.version}.`), chk('checkUpdates', 'Avisarme cuando haya una versión nueva', 'Se fija al abrir la app y cuando vuelve internet.'), btn('Buscar actualizaciones', () => lookUpdate(true))))));
 }
+
+/* ---------- Usuarios ---------- */
+const passBox = (label, a = {}) => { const i = h('input', { type: 'password', maxlength: 200, required: true, ...a }); const b = h('button', { type: 'button', class: 'ver', 'aria-pressed': 'false', onclick: () => { const v = i.type === 'password'; i.type = v ? 'text' : 'password'; b.textContent = v ? 'Ocultar' : 'Ver'; b.setAttribute('aria-pressed', String(v)); i.focus(); } }, 'Ver'); return { i, el: h('label', null, label, h('span', { class: 'clave' }, i, b)) }; };
+async function vLogin(mode) {
+  const s = await call('session'); if (s.user) { start(); return; }
+  document.documentElement.dataset.tema = s.theme; document.body.classList.add('afuera'); audio.pause(); audio.removeAttribute('src'); playing = ''; $('#player').hidden = true; $('#nav').replaceChildren();
+  mode = mode || (s.accounts.length ? 'in' : 'up'); const err = h('p', { class: 'mal', role: 'alert' }); const keep = h('input', { type: 'checkbox', checked: true });
+  let who = s.accounts.find((a) => a.id === s.last) || s.accounts[0]; const p = passBox(mode === 'in' ? 'Contraseña' : mode === 'rec' ? 'Contraseña nueva' : 'Contraseña', { minlength: mode === 'in' ? null : 8, autocomplete: 'off' }); const p2 = passBox('Repetí la contraseña'); const name = h('input', { type: 'text', maxlength: 40, required: true, placeholder: 'Tu nombre o el de tu proyecto' }); const code = h('input', { type: 'text', required: true, maxlength: 40, placeholder: 'XXXXX-XXXXX-XXXXX-XXXXX', spellcheck: 'false' });
+  const users = h('div', { class: 'quien' }); const drawU = () => users.replaceChildren(...(s.accounts.length > 1 ? s.accounts.map((a) => h('button', { type: 'button', 'aria-pressed': String(a === who), onclick: () => { who = a; drawU(); p.i.focus(); } }, a.name)) : [])); drawU();
+  const go_ = h('button', { class: 'btn pri', type: 'submit' }, { in: 'Entrar', up: 'Crear usuario', rec: 'Cambiar contraseña y entrar' }[mode]);
+  const form = h('form', { onsubmit: async (e) => { e.preventDefault(); if (go_.disabled) return; err.textContent = ''; if (mode !== 'in' && p.i.value !== p2.i.value) { err.textContent = 'Las contraseñas no son iguales'; return; } go_.disabled = true;
+    try { if (mode === 'in') { await call('signIn', who.id, p.i.value, keep.checked); start(); } else { const r = mode === 'up' ? await call('signUp', name.value, p.i.value, keep.checked) : await call('recover', who.id, code.value, p.i.value); showCode(r.code); } } catch (x) { err.textContent = x.message; go_.disabled = false; p.i.select(); } } },
+  mode === 'up' ? h('label', null, 'Usuario', name) : users, mode === 'rec' ? h('label', null, 'Código de recuperación', code) : null, p.el, mode === 'in' ? null : p2.el, mode === 'rec' ? null : h('label', { class: 'op' }, keep, h('span', null, 'Mantener la sesión abierta en esta PC')), err, go_,
+  h('div', { class: 'otros' }, mode === 'in' ? [btn('Olvidé mi contraseña', () => vLogin('rec'), 'link'), btn('Crear otro usuario', () => vLogin('up'), 'link')] : s.accounts.length ? btn('Volver', () => vLogin('in'), 'link') : null));
+  const t = { in: who ? `Hola, ${s.accounts.length > 1 ? 'elegí tu usuario' : who.name}` : '', up: s.accounts.length ? 'Crear otro usuario' : 'Creá tu usuario', rec: 'Recuperar el acceso' }[mode];
+  const q = { in: 'Entrá para ver tu música y tus eventos.', up: s.damaged ? `El archivo de usuarios se dañó, así que hay que crear uno nuevo. La biblioteca y los eventos anteriores no se borraron: siguen en ${s.folder}` : s.had ? 'Tu biblioteca y tus eventos siguen acá: quedan en este usuario.' : 'Cada usuario tiene su propia biblioteca, eventos y ajustes en esta PC.', rec: 'Usá el código que te mostró la app cuando creaste el usuario.' }[mode];
+  $('#main').replaceChildren(h('div', { class: 'puerta' }, h('div', { class: 'eq', 'aria-hidden': 'true' }, [3, 5, 2, 6, 4, 1, 5, 6, 3, 4, 2, 5].map((n) => h('i', { class: `b${n} h${n}` }))), h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'), h('h1', null, t), h('p', { class: 'suave' }, q), form)); (mode === 'up' ? name : mode === 'rec' ? code : p.i).focus();
+}
+function showCode(code) {
+  $('#main').replaceChildren(h('div', { class: 'puerta' }, h('h1', null, 'Guardá este código'), h('p', { class: 'suave' }, 'Es la única forma de entrar si te olvidás la contraseña. No se puede volver a ver: sacale una foto o anotalo.'), h('output', { class: 'codigo' }, code), btn('Ya lo guardé', () => start(), 'pri')));
+}
+function codeDialog() { const a = passBox('Tu contraseña'); dialog('Código de recuperación nuevo', h('div', { class: 'campos una' }, a.el, h('p', { class: 'suave' }, 'El código anterior deja de servir.')), 'Generar código', async () => { const c = await call('newCode', a.i.value); note('Guardá este código', h('div', null, h('p', { class: 'suave' }, 'Es la única forma de entrar si te olvidás la contraseña.'), h('output', { class: 'codigo' }, c))); }); }
+function passDialog() {
+  const a = passBox('Contraseña actual'); const b = passBox('Contraseña nueva', { minlength: 8 }); const c = passBox('Repetí la nueva');
+  dialog('Cambiar contraseña', h('div', { class: 'campos una' }, a.el, b.el, c.el), 'Cambiar contraseña', async () => { if (b.i.value !== c.i.value) throw new Error('Las contraseñas no son iguales'); await call('changePass', a.i.value, b.i.value); toast('Contraseña cambiada'); });
+}
+const signOut = () => guard(async () => { await saving; await call('signOut'); $('#toasts').replaceChildren(); st.tracks.clear(); st.events = []; st.sel.clear(); Object.assign(st, { dups: null, plan: null, result: null, chart: null, ev: null, opt: null, pick: null, view: 'biblioteca', q: '', genre: '', epoch: '', energy: null, gap: '' }); st.noCover.clear(); I = null; vLogin(); });
+
+/* ---------- Actualizaciones: avisa apenas hay internet ---------- */
+let updSeen = ''; let updAt = 0; let retry = false;
+async function lookUpdate(manual) {
+  if (!I || (!manual && (!I.settings.checkUpdates || !navigator.onLine || Date.now() - updAt < 3e5))) return; updAt = Date.now();
+  let r; try { r = await call('update'); } catch (e) { if (manual) toast(e.message, true); updAt = Date.now() - 3e5 + 6e4; retry = true; return; }
+  retry = false; if (!I) { updAt = 0; return; } if (!r.version) { if (manual) toast('Tenés la última versión'); return; } if (!manual && (updSeen === r.version || document.querySelector('dialog'))) { if (updSeen !== r.version) updAt = 0; return; }
+  updSeen = r.version; const pr = h('div'); const later = btn('Más tarde', () => { call('cancel', 'update').catch(() => {}); d.close(); });
+  const ok = btn(r.canInstall ? 'Actualizar ahora' : 'Ir a la descarga', async () => { try { if (!r.canInstall) { await call('link', r.page); d.close(); return; } pr.textContent = 'Bajando y comprobando la actualización. El instalador se abre solo.'; await saving; await call('updateInstall'); pr.textContent = 'Abriendo el instalador'; } catch (e) { pr.textContent = e.message; pr.className = 'mal'; } }, 'pri');
+  const d = h('dialog', { 'aria-label': 'Actualización' }, h('h2', null, `Hay una versión nueva: ${r.version}`), h('p', { class: 'suave' }, `Tenés la ${I.version}. Tu música, tus eventos y tus ajustes quedan como están.`), r.notes ? h('div', { class: 'novedades' }, r.notes) : null, pr, h('div', { class: 'fin' }, later, ok)); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
+}
+window.addEventListener('online', () => { if (retry) updAt = 0; setTimeout(() => lookUpdate(), 3000); }); setInterval(() => lookUpdate(), 6 * 36e5); setInterval(() => { if (updAt === 0 || retry) lookUpdate(); }, 6e4);
 
 /* ---------- Progreso y arranque ---------- */
 function drawJobs() { $('#jobs').replaceChildren(...Object.values(st.jobs).map((j) => h('div', { class: 'job' }, h('b', null, j.label), h('span', { class: 'nota' }, j.note), j.total ? h('span', { class: 'fila num' }, `${N(j.done)} de ${N(j.total)}`, h('progress', { max: j.total, value: j.done })) : h('progress'), ['dups', 'undo'].includes(j.name) ? null : btn('Cancelar', () => call('cancel', j.name))))); }
-window.mix.on('job', (j) => { if (j.end) delete st.jobs[j.name]; else st.jobs[j.name] = j; drawJobs(); if (j.end && refreshLib && st.view === 'biblioteca' && st.tracks.size) refreshLib(); });
+window.mix.on('job', (j) => { if (!I) return; if (j.end && ['analyze', 'online', 'scan'].includes(j.name)) setTimeout(() => { if (I && st.view === 'limpieza' && st.tab !== 'rep') { st.pick = null; render(true); } }, 900); if (j.end) delete st.jobs[j.name]; else st.jobs[j.name] = j; drawJobs(); if (j.end && refreshLib && st.view === 'biblioteca' && st.tracks.size) refreshLib(); });
 let lazy = 0;
-window.mix.on('tracks', (l) => { const was = st.tracks.size; for (const t of l) st.tracks.set(t.id, t); if (!was && st.view === 'biblioteca') { render(); return; } if (!lazy) lazy = setTimeout(() => { lazy = 0; nav(); if (st.view === 'biblioteca' && refreshLib) refreshLib(); }, 500); });
+window.mix.on('tracks', (l) => { if (!I) return; const was = st.tracks.size; for (const t of l) st.tracks.set(t.id, t); if (!was && st.view === 'biblioteca') { render(); return; } if (!lazy) lazy = setTimeout(() => { lazy = 0; if (I) nav(); if (!I) return; if (st.view === 'biblioteca' && refreshLib) refreshLib(); }, 500); });
 window.mix.on('gone', (ids) => { for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(); });
 window.mix.on('settings', (s) => { I.settings = s; });
 window.mix.on('events', (l) => { st.events = l; });
-(async () => { I = await call('state'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; theme(); render(); })();
+async function start() { I = await call('state'); document.body.classList.remove('afuera'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; theme(); render(); setTimeout(() => lookUpdate(), 2500); }
+vLogin();
 function theme() { document.documentElement.dataset.tema = I.settings.theme; }
