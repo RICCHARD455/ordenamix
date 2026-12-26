@@ -2,6 +2,8 @@
 
 App gratuita para Windows que ordena la música de un DJ: arma carpetas por género, subgénero, año e intensidad, aparta las repetidas y deja las listas listas para tu programa de DJ.
 
+![Un evento armado con sus momentos](docs/evento.png)
+
 ![Biblioteca](docs/biblioteca.png)
 
 ## Qué hace
@@ -12,6 +14,7 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 - **Separa la música nueva y los clásicos**. Vos decidís cuántos años cuentan como nuevo o clásico.
 - **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
 - **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
+- **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive.
 - **Muestra los rankings** por país o género, cuáles ya tenés y cuáles te faltan.
 
 | Programa | Cómo recibe las listas |
@@ -33,13 +36,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.0.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.1.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.0.0.exe --repo USUARIO/REPOSITORIO
+gh attestation verify .\OrdenaMix-Instalador-1.1.0.exe --repo USUARIO/REPOSITORIO
 ```
 
 ## Cómo cuida tu música
@@ -75,7 +78,7 @@ npm run dist   # arma los .exe (en Windows)
 
 | Carpeta | Contenido |
 |---|---|
-| `src/core` | Nombres, géneros, etiquetas, repetidas, organizador, servicios y listas |
+| `src/core` | Nombres, géneros, etiquetas, repetidas, organizador, eventos, servicios y listas |
 | `src/analysis` | BPM, tono, intensidad y huella de audio |
 | `src/ui` | Pantallas |
 | `src/main.js` | Proceso principal y permisos |
@@ -86,7 +89,7 @@ Las mejoras son bienvenidas: abrí un *issue* o un *pull request*. Los géneros 
 
 ## Licencia
 
-[MIT](LICENSE). Usa [Electron](https://www.electronjs.org) (MIT), [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) (LGPL 2.1) y la tipografía Barlow (OFL).
+[MIT](LICENSE). Usa [Electron](https://www.electronjs.org) (MIT), [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) (LGPL 2.1) y la tipografía Instrument Sans (OFL).
 
 Los nombres de programas y servicios pertenecen a sus dueños. OrdenaMix no está afiliada a ninguno.
 

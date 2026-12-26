@@ -165,4 +165,17 @@ function writeTags(p, patch) {
   }
 }
 
-module.exports = { EXTS, LOSSLESS, NO_WRITE, readTags, writeTags, peekTags, audioDigest, buildTagPatch, energyText };
+// Tapa del disco: solo JPG, PNG o WebP de tamaño razonable, reconocidos por su contenido.
+function readCover(p) {
+  let f;
+  try {
+    f = TL.File.createFromPath(p, undefined, TL.ReadStyle.None);
+    const pics = (f.tag.pictures || []).filter((x) => x.data && x.data.length > 200 && x.data.length < 6e6);
+    if (!pics.length) return null;
+    const b = Buffer.from((pics.find((x) => x.type === TL.PictureType.FrontCover) || pics[0]).data.toByteArray());
+    const mime = b.readUInt32BE(0) === 0x89504e47 ? 'image/png' : b.readUInt16BE(0) === 0xffd8 ? 'image/jpeg' : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : '';
+    return mime ? { mime, data: new Uint8Array(b) } : null;
+  } catch { return null; } finally { try { f && f.dispose(); } catch { /* nada */ } }
+}
+
+module.exports = { readCover, EXTS, LOSSLESS, NO_WRITE, readTags, writeTags, peekTags, audioDigest, buildTagPatch, energyText };

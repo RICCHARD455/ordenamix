@@ -30,15 +30,29 @@ function seratoDirs(musicDir, override) {
   return (drive) => (!drive || drive === sys ? home : `${drive}:\\_Serato_`);
 }
 
-function writeSerato(lists, { musicDir, override }) {
+// Primer nombre libre: «X», «X (OrdenaMix)», «X (OrdenaMix 2)»…
+function freeName(base, taken) { let n = base; for (let i = 0; taken(n) && i < 99; i++) n = i ? `${base} (OrdenaMix ${i + 1})` : `${base} (OrdenaMix)`; return n; }
+const keySet = (l) => new Set((l || []).map((f) => path.resolve(f).toLowerCase()));
+const retire = (owned, files) => { const k = keySet(files); for (const f of owned || []) if (!k.has(path.resolve(f).toLowerCase())) { try { fs.unlinkSync(f); } catch { /* ya no estaba */ } } };
+
+// owned: archivos que la app creó antes para esta misma lista. Sin owned se usa el prefijo propio de OrdenaMix.
+function writeSerato(lists, { musicDir, override, root = ROOT, owned = null }) {
   const dirOf = seratoDirs(musicDir, override);
+  const mine = keySet(owned);
+  root = safeName(root.replace(/%/g, ' pct '), 40);
+  if (owned) {
+    // Si el usuario ya tenía una caja propia con ese nombre, no se toca: la nueva lleva otro nombre.
+    const drives = new Set(lists.flatMap((l) => l.paths.filter((p) => !/^\\\\/.test(p)).map(winDrive)));
+    root = freeName(root, (n) => [...drives].some((d) => { const dir = path.join(dirOf(d), 'Subcrates'); return fs.existsSync(dir) && fs.readdirSync(dir).some((f) => { const k = f.toLowerCase(); const r = n.toLowerCase(); return (k === `${r}.crate` || k.startsWith(`${r}%%`)) && !mine.has(path.resolve(dir, f).toLowerCase()); }); }));
+  }
+  let skipped = 0;
   const crates = new Map();
   const put = (drive, name) => { const k = drive + '|' + name; if (!crates.has(k)) crates.set(k, { drive, name, paths: [] }); return crates.get(k); };
   for (const l of lists) {
-    const cut = (n) => [ROOT, ...l.folders].map((s) => safeName(s, n).replace(/%/g, ' pct'));
+    const cut = (n) => [root, ...l.folders.map((s) => safeName(s, n).replace(/%/g, ' pct'))];
     let segs = cut(60); for (let n = 50; segs.join('%%').length > 180 && n >= 15; n -= 5) segs = cut(n);
     for (const p of l.paths) {
-      if (/^\\\\/.test(p)) continue; // las carpetas de red no funcionan en Serato
+      if (/^\\\\/.test(p)) { skipped++; continue; } // las carpetas de red no funcionan en Serato
       const d = winDrive(p);
       for (let i = 1; i < segs.length; i++) put(d, segs.slice(0, i).join('%%'));
       put(d, segs.join('%%')).paths.push(seratoPath(p));
@@ -51,16 +65,18 @@ function writeSerato(lists, { musicDir, override }) {
     const file = path.join(dir, `${c.name}.crate`);
     fs.writeFileSync(file + '.tmp', crateBytes([...new Set(c.paths)])); fresh.push(file);
   }
-  for (const dir of cleared) {
-    const own = fs.readdirSync(dir).filter((f) => (f === `${ROOT}.crate` || f.startsWith(`${ROOT}%%`)) && f.endsWith('.crate'));
-    if (!own.length) continue;
-    const bak = path.join(path.dirname(dir), 'OrdenaMix respaldo', new Date().toISOString().replace(/[:.]/g, '-'));
-    fs.mkdirSync(bak, { recursive: true });
-    for (const f of own) fs.renameSync(path.join(dir, f), path.join(bak, f));
-  }
+  const done = new Set(fresh.map((f) => path.resolve(f).toLowerCase()));
+  const old = owned ? owned.filter((f) => fs.existsSync(f)) : [...cleared].flatMap((dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.crate') && (f === `${ROOT}.crate` || f.startsWith(`${ROOT}%%`))).map((f) => path.join(dir, f)));
+  // Nada que no sea propio se pisa, pase lo que pase con los nombres.
+  const olds = new Set(old.map((f) => path.resolve(f).toLowerCase()));
+  for (const f of fresh) if (fs.existsSync(f) && !olds.has(path.resolve(f).toLowerCase())) { for (const x of fresh) fs.rmSync(x + '.tmp', { force: true }); throw new Error(`Ya existe una caja llamada «${path.basename(f, '.crate')}» en Serato. Cambiá el nombre.`); }
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const f of old) { const bak = path.join(path.dirname(path.dirname(f)), 'OrdenaMix respaldo', stamp); fs.mkdirSync(bak, { recursive: true }); fs.renameSync(f, path.join(bak, path.basename(f))); }
   for (const f of fresh) fs.renameSync(f + '.tmp', f);
-  const written = fresh;
-  return { files: written, where: [...cleared], count: written.length };
+  // Las cajas de un disco desconectado se recuerdan para retirarlas cuando vuelva.
+  const away = (owned || []).filter((f) => !done.has(path.resolve(f).toLowerCase()) && !fs.existsSync(path.dirname(f)));
+  const written = [...fresh, ...away];
+  return { files: written, where: [...cleared], count: fresh.length, root, skipped };
 }
 
 /* ---------- rekordbox: XML ---------- */
@@ -78,7 +94,10 @@ function tree(lists) {
   return root;
 }
 
-function writeRekordbox(lists, info, outDir, version) {
+function writeRekordbox(lists, info, outDir, version, root = ROOT, owned = null) {
+  root = safeName(root, 80);
+  const target = (n) => path.join(outDir, `${n} para rekordbox.xml`);
+  if (owned) { const mine = keySet(owned); root = freeName(root, (n) => fs.existsSync(target(n)) && !mine.has(path.resolve(target(n)).toLowerCase())); }
   const ids = new Map(); const rows = [];
   for (const l of lists) for (const p of l.paths) {
     if (ids.has(p)) continue;
@@ -90,21 +109,22 @@ function writeRekordbox(lists, info, outDir, version) {
     const pad = ' '.repeat(ind); const leaf = (nm, ps, i) => `${' '.repeat(i)}<NODE Name="${xml(nm)}" Type="1" KeyType="0" Entries="${ps.length}">\n${ps.map((p) => `${' '.repeat(i + 2)}<TRACK Key="${ids.get(p)}"/>`).join('\n')}\n${' '.repeat(i)}</NODE>`;
     const ps = [...new Set(n.paths)];
     if (!n.kids.size) return leaf(name, ps, ind);
-    const kids = [...n.kids].map(([k, v]) => node(k, v, ind + 2)); if (ps.length) kids.unshift(leaf(`${name} (sueltas)`, ps, ind + 2));
+    const kids = [...n.kids].map(([k, v]) => node(k, v, ind + 2)); if (ps.length) kids.unshift(leaf(root === ROOT ? `${name} (sueltas)` : `${name} (completa)`, ps, ind + 2));
     return `${pad}<NODE Type="0" Name="${xml(name)}" Count="${kids.length}">\n${kids.join('\n')}\n${pad}</NODE>`;
   };
-  const doc = `<?xml version="1.0" encoding="UTF-8"?>\n<DJ_PLAYLISTS Version="1.0.0">\n  <PRODUCT Name="OrdenaMix" Version="${version}" Company=""/>\n  <COLLECTION Entries="${ids.size}">\n${rows.join('\n')}\n  </COLLECTION>\n  <PLAYLISTS>\n    <NODE Type="0" Name="ROOT" Count="1">\n${node(ROOT, tree(lists), 6)}\n    </NODE>\n  </PLAYLISTS>\n</DJ_PLAYLISTS>\n`;
+  const doc = `<?xml version="1.0" encoding="UTF-8"?>\n<DJ_PLAYLISTS Version="1.0.0">\n  <PRODUCT Name="OrdenaMix" Version="${version}" Company=""/>\n  <COLLECTION Entries="${ids.size}">\n${rows.join('\n')}\n  </COLLECTION>\n  <PLAYLISTS>\n    <NODE Type="0" Name="ROOT" Count="1">\n${node(root, tree(lists), 6)}\n    </NODE>\n  </PLAYLISTS>\n</DJ_PLAYLISTS>\n`;
   fs.mkdirSync(outDir, { recursive: true });
-  const file = path.join(outDir, 'OrdenaMix para rekordbox.xml');
-  fs.writeFileSync(file + '.tmp', doc, 'utf8'); fs.renameSync(file + '.tmp', file);
-  return { files: [file], where: [outDir], count: lists.length };
+  const file = target(root);
+  fs.writeFileSync(file + '.tmp', doc, 'utf8'); fs.renameSync(file + '.tmp', file); retire(owned, [file]);
+  return { files: [file], where: [outDir], count: lists.length, root };
 }
 
 /* ---------- Listas M3U8: VirtualDJ, Traktor, Mixxx, djay, Engine y cualquier otro ---------- */
-function writeM3u(lists, info, outDir, { nested = true, ext = 'm3u8' } = {}) {
+function writeM3u(lists, info, outDir, { nested = true, ext = 'm3u8', root = '', owned = [] } = {}) {
+  if (root) { const mine = keySet(owned); root = freeName(safeName(root, 60), (n) => { const f = path.join(outDir, `${n}.${ext}`); const d = path.join(outDir, n); return (fs.existsSync(f) && !mine.has(path.resolve(f).toLowerCase())) || (fs.existsSync(d) && ![...mine].some((x) => x.startsWith(path.resolve(d).toLowerCase() + path.sep))); }); }
   const files = []; const used = new Set();
   for (const l of lists) {
-    const segs = l.folders.map((s) => safeName(s, 60)); if (!segs.length) segs.push('Todo');
+    const segs = (root ? [root, ...l.folders] : l.folders).map((s) => safeName(s, 60)); if (!segs.length) segs.push('Todo');
     const dir = nested ? path.join(outDir, ...segs.slice(0, -1)) : outDir;
     const base = nested ? segs[segs.length - 1] : safeName(segs.join(' - '), 140);
     fs.mkdirSync(dir, { recursive: true });
@@ -113,7 +133,8 @@ function writeM3u(lists, info, outDir, { nested = true, ext = 'm3u8' } = {}) {
     const body = ['#EXTM3U', ...[...new Set(l.paths)].flatMap((p) => { const x = info(p) || {}; return [`#EXTINF:${Math.round(x.dur || 0)},${`${x.artist || ''} - ${x.title || path.basename(p)}`.replace(/[\r\n]/g, ' ')}`, p]; })].join('\r\n') + '\r\n';
     fs.writeFileSync(file, (ext === 'm3u' ? '\ufeff' : '') + body, 'utf8'); files.push(file);
   }
-  return { files, where: [outDir], count: files.length };
+  if (root) retire(owned, files);
+  return { files, where: [outDir], count: files.length, root };
 }
 
 const APPS = {
@@ -127,11 +148,11 @@ const APPS = {
   otro: { name: 'Otro programa', kind: 'm3u', proc: null, how: 'Importá las listas .m3u8 desde tu programa.' },
 };
 
-function exportLists(app, lists, { info, outDir, musicDir, seratoDir, version = '1.0.0' }) {
+function exportLists(app, lists, { info, outDir, musicDir, seratoDir, version = '1.0.0', root, owned }) {
   const a = APPS[app] || APPS.otro;
   const full = lists.filter((l) => l.paths.length);
-  const res = a.kind === 'serato' ? writeSerato(full, { musicDir, override: seratoDir }) : a.kind === 'rekordbox' ? writeRekordbox(full, info, outDir, version) : writeM3u(full, info, outDir, a);
-  return { ...res, app: a.name, how: a.how };
+  const res = a.kind === 'serato' ? writeSerato(full, { musicDir, override: seratoDir, root, owned }) : a.kind === 'rekordbox' ? writeRekordbox(full, info, outDir, version, root, owned) : writeM3u(full, info, outDir, { nested: a.nested, ext: a.ext, root, owned });
+  return { ...res, app: a.name, how: res.root ? a.how.replace(/«OrdenaMix( para rekordbox\.xml)?»/g, (_m, x) => `«${res.root}${x || ''}»`) : a.how };
 }
 
 module.exports = { APPS, exportLists, writeM3u, seratoDirs, crateBytes, seratoPath, fileLocation, ROOT };

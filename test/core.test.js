@@ -115,3 +115,24 @@ test('servicios: solo sitios permitidos, y no confunde canciones', async () => {
   const r = N.identify({ name: 'x', tag: { artist: 'A', title: 'Tema' } }); const v = await o.lookup(r); assert.equal(v.ok, false); assert.ok(seen.every((h) => /deezer|musicbrainz|itunes/.test(h)));
   assert.equal(Online.match(r, 'A', 'Tema (Z Remix)'), 0.3); assert.ok(Online.match(r, 'A', 'Tema') >= 0.6); assert.equal(Online.match(r, 'Otro', 'Tema'), 0);
 });
+test('evento en Serato: respeta las cajas del usuario y reemplaza solo las propias', () => {
+  const T = tmp(); const sub = path.join(T, '_Serato_', 'Subcrates'); fs.mkdirSync(sub, { recursive: true }); fs.writeFileSync(path.join(sub, 'Playlist sábado.crate'), 'mía');
+  const go = (moments, owned) => J.exportLists('serato', [{ folders: [], paths: ['/x/a.mp3', '/x/b.mp3'] }, ...moments.map((m) => ({ folders: [m], paths: ['/x/a.mp3'] }))], { musicDir: T, root: 'Playlist sábado', owned });
+  const a = go(['01 Previa', '02 Cierre'], []); assert.equal(a.root, 'Playlist sábado (OrdenaMix)'); assert.match(a.how, /«Playlist sábado \(OrdenaMix\)»/);
+  const b = go(['01 Previa'], a.files); assert.equal(b.root, a.root);
+  assert.deepEqual(fs.readdirSync(sub).sort(), ['Playlist sábado (OrdenaMix)%%01 Previa.crate', 'Playlist sábado (OrdenaMix).crate', 'Playlist sábado.crate']); assert.equal(fs.readFileSync(path.join(sub, 'Playlist sábado.crate'), 'utf8'), 'mía');
+  J.exportLists('serato', [{ folders: ['Rock'], paths: ['/x/a.mp3'] }], { musicDir: T }); assert.equal(fs.existsSync(b.files[0]), true); fs.rmSync(T, { recursive: true });
+});
+test('eventos: nombres largos, repetidos y con % no pisan nada ajeno', () => {
+  const T = tmp(); const sub = path.join(T, '_Serato_', 'Subcrates'); fs.mkdirSync(sub, { recursive: true }); const L = [{ folders: [], paths: ['/x/a.mp3'] }];
+  for (const n of ['Casamiento de Maria Florencia y Juan Ignacio en Villa Maria', '100% %%% fiesta 50% % % % % % % % %']) {
+    const first = J.exportLists('serato', L, { musicDir: T, root: n, owned: [] }).files[0]; fs.writeFileSync(first, 'mía');
+    const r = J.exportLists('serato', L, { musicDir: T, root: n, owned: [] }); assert.notEqual(r.files[0], first); assert.equal(fs.readFileSync(first, 'utf8'), 'mía');
+  }
+  assert.equal(J.exportLists('serato', [{ folders: [], paths: ['\\\\nas\\a.mp3'] }], { musicDir: T, root: 'Red', owned: [] }).files.length, 0);
+  for (const app of ['rekordbox', 'mixxx', 'virtualdj']) {
+    const o = { outDir: path.join(T, app), info: () => ({}), root: 'Sab' }; const a = J.exportLists(app, L, { ...o, owned: [] }); const b = J.exportLists(app, L, { ...o, owned: [] }); assert.notEqual(a.files[0], b.files[0]);
+    const c = J.exportLists(app, L, { ...o, root: 'Otro', owned: a.files }); assert.equal(fs.existsSync(a.files[0]), false); assert.equal(fs.existsSync(b.files[0]), true); assert.equal(fs.existsSync(c.files[0]), true);
+  }
+  fs.rmSync(T, { recursive: true });
+});

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStorage, powerSaveBlocker, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStorage, powerSaveBlocker, Menu, nativeTheme } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -15,6 +15,7 @@ const { GENRES } = require('./core/genres');
 const { norm } = require('./core/names');
 const org = require('./core/organizer');
 const dj = require('./core/djapps');
+const EV = require('./core/events');
 
 const pkg = require('../package.json');
 const TEST = !app.isPackaged && process.env.ORDENAMIX_TEST;
@@ -29,19 +30,20 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
-let win; let host; let engine; let lib; let cfg; let online; let secrets = {};
+let win; let host; let lib; let evs; let cfg; let online; let secrets = {};
 const D = () => app.getPath('userData');
 const jobs = {}; // trabajos en curso: { cancel }
 let plan = null; let dupGroups = []; let blocker = null;
 
 /* ---------- Motor en otro hilo ---------- */
 const calls = new Map(); let callN = 0;
-function startEngine() {
-  engine = new Worker(path.join(__dirname, 'core', 'engine.js'));
-  engine.on('message', (m) => { const c = calls.get(m.n); if (!c) return; if (m.p !== undefined) { c.prog && c.prog(m.p); return; } calls.delete(m.n); if (m.ok) c.ok(m.v); else c.no(new Error(m.e)); });
-  engine.on('error', (e) => { for (const c of calls.values()) c.no(e); calls.clear(); startEngine(); });
+function startEngine(slot = 'main') {
+  const w = new Worker(path.join(__dirname, 'core', 'engine.js')); engines[slot] = w;
+  w.on('message', (m) => { const c = calls.get(m.n); if (!c) return; if (m.p !== undefined) { c.prog && c.prog(m.p); return; } calls.delete(m.n); if (m.ok) c.ok(m.v); else c.no(new Error(m.e)); });
+  w.on('error', (e) => { for (const [n, c] of calls) if (c.slot === slot) { calls.delete(n); c.no(e); } startEngine(slot); });
 }
-const call = (fn, arg, prog) => new Promise((ok, no) => { callN++; calls.set(callN, { ok, no, prog }); engine.postMessage({ n: callN, fn, arg }); });
+const engines = {};
+const call = (fn, arg, prog, slot = 'main') => new Promise((ok, no) => { callN++; calls.set(callN, { ok, no, prog, slot }); engines[slot].postMessage({ n: callN, fn, arg }); });
 
 /* ---------- Biblioteca ---------- */
 const S = () => cfg.data;
@@ -109,7 +111,8 @@ const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
     const tags = await call('readTags', part.map((x) => x.p));
     part.forEach(({ p, st, t }, j) => {
       const x = tags[j]; const sameAudio = t && t.dur && Math.abs(t.dur - x.dur) < 0.5;
-      const n = t || { id: newId(), added: Date.now() };
+      const back = own(evs.data.paths, p.toLowerCase()) ? evs.data.paths[p.toLowerCase()] : ''; // la misma canción vuelve a sus eventos
+      const n = t || { id: back && !known(back) ? back : newId(), added: Date.now() };
       Object.assign(n, { path: p, name: path.basename(p), ext: path.extname(p).toLowerCase(), size: st.size, mtime: st.mtimeMs, tag: x.tag, dur: x.dur, bitrate: x.bitrate, lossless: x.lossless, cues: x.cues });
       delete n.missing; if (t && !sameAudio) delete n.an;
       if (!t) added++;
@@ -236,10 +239,15 @@ async function makePlan(opt, ids) {
 const running = (re) => new Promise((ok) => { if (process.platform !== 'win32' || !re) return ok(false); execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'), ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 4e6 }, (e, out) => ok(!e && out.split('\n').some((l) => re.test(l.replace(/^"/, ''))))); });
 async function djClosed() { const a = dj.APPS[S().djApp]; if (await running(a.proc)) throw new Error(`Cerrá ${a.name} antes de seguir: si está abierto puede pisar los cambios`); }
 
-function exportNow(lists) {
+function trackInfo() {
   const byPath = new Map(); for (const { t, r } of items()) { const x = { ...r, album: t.tag.album, comment: t.tag.comment, grouping: t.tag.grouping, size: t.size, dur: t.dur, bitrate: t.bitrate }; byPath.set(t.path, x); if (t.copyTo) byPath.set(t.copyTo, x); }
+  return byPath;
+}
+const musicDir = () => (TEST ? path.join(TEST, 'Music') : app.getPath('music'));
+function exportNow(lists) {
+  const byPath = trackInfo();
   const outDir = path.join(S().dest && fs.existsSync(S().dest) ? S().dest : path.join(app.getPath('documents'), 'OrdenaMix'), `_Listas para ${dj.APPS[S().djApp].name}`);
-  return dj.exportLists(S().djApp, lists, { info: (p) => byPath.get(p), outDir: TEST ? path.join(TEST, 'listas') : outDir, musicDir: TEST ? path.join(TEST, 'Music') : app.getPath('music'), seratoDir: S().seratoDir, version: pkg.version });
+  return dj.exportLists(S().djApp, lists, { info: (p) => byPath.get(p), outDir: TEST ? path.join(TEST, 'listas') : outDir, musicDir: musicDir(), seratoDir: S().seratoDir, version: pkg.version });
 }
 async function apply(id) {
   busy('scan', 'analyze', 'online', 'undo');
@@ -329,10 +337,66 @@ async function trash(ids) {
   if (response !== 1) return { n: 0, cancelled: true };
   let n = 0; const errors = []; const gone = [];
   for (const t of list) { try { await shell.trashItem(t.path); delete T()[t.id]; gone.push(t.id); n++; } catch { errors.push(t.name); } }
+  const swap = {}; for (const g of dupGroups) { const k = T()[g.best] ? g.best : g.ids.find((i) => T()[i]); if (k) for (const i of g.ids) if (!T()[i]) swap[i] = k; }
   dupGroups = dupGroups.map((g) => ({ ...g, ids: g.ids.filter((i) => T()[i]) })).filter((g) => g.ids.length > 1);
   for (const g of dupGroups) if (!g.ids.includes(g.best)) g.best = g.ids[0];
+  // En los eventos, la copia borrada se reemplaza por la que quedó.
+  if (Object.keys(swap).length) { for (const e of evs.data.list) for (const m of e.moments) m.tracks = [...new Set(m.tracks.map((i) => swap[i] || i))]; evs.save(300); send('events', evs.data.list.map(evPub)); }
   lib.save(); send('gone', gone);
   return { n, errors, groups: dupGroups };
+}
+
+/* ---------- Eventos ---------- */
+const known = (id) => own(T(), id);
+const evPub = (e) => { const { files, app: a, copies, ...x } = e; return { ...x, sentTo: e.sentAt && a && own(dj.APPS, a) ? dj.APPS[a].name : '' }; };
+const evGet = (id) => { const e = evs.data.list.find((x) => x.id === id); if (!e) throw new Error('Ese evento ya no existe'); return e; };
+function evSave(raw) {
+  const i = evs.data.list.findIndex((x) => raw && x.id === raw.id); const old = i >= 0 ? evs.data.list[i] : {};
+  // Las canciones que hoy no están (disco desconectado, carpeta quitada) se conservan en el evento.
+  const had = new Set((old.moments || []).flatMap((m) => m.tracks)); const e = EV.cleanEvent(raw, { newId, has: (id) => known(id) || had.has(id) });
+  if (i < 0 && evs.data.list.length >= 500) throw new Error('Llegaste al máximo de 500 eventos');
+  const n = { ...e, files: old.files || {}, copies: old.copies || {}, app: old.app || '', sentAt: old.sentAt || 0, created: old.created || Date.now(), edited: Date.now() };
+  if (i < 0) evs.data.list.push(n); else evs.data.list[i] = n;
+  evs.save(300); return evPub(n);
+}
+function evSuggest(raw, momentId, seed) {
+  const e = EV.cleanEvent(raw, { newId, has: known });
+  const list = items().map(({ t, r }) => ({ id: t.id, main: r.main, artist: r.artist, core: r.core, key: r.key, genre: r.genre, sub: r.sub, year: r.year, epoch: r.epoch, bpm: r.bpm, energy: r.energy, camelot: r.camelot, pop: r.pop, charts: r.charts, dur: t.dur, version: r.version, folder: (t.man || {}).folder || '' }));
+  return EV.suggest({ event: e, momentId: typeof momentId === 'string' ? momentId : null, items: list, seed: int(seed, 1, 1e9) || 1, now: new Date() });
+}
+const live = (id) => (known(id) && !T()[id].missing && fs.existsSync(T()[id].path) ? T()[id].path : '');
+async function evSend(id) {
+  busy('scan', 'apply', 'undo'); await djClosed(); const e = evGet(id);
+  const lists = EV.toLists(e, live); const total = (lists[0] && lists[0].paths.length) || 0; if (!total) throw new Error('El evento todavía no tiene canciones');
+  const by = trackInfo(); const a = S().djApp;
+  const r = dj.exportLists(a, lists, { info: (p) => by.get(p), outDir: path.join(TEST || app.getPath('documents'), 'OrdenaMix', 'Eventos'), musicDir: musicDir(), seratoDir: S().seratoDir, version: pkg.version, root: e.name, owned: (e.files && e.files[a]) || [] });
+  if (!r.files.length) throw new Error('Serato no admite canciones en carpetas de red. Copialas a un disco de esta PC.');
+  e.files = { ...e.files, [a]: r.files }; e.app = a; e.sentAt = Date.now(); evs.flush();
+  const all = new Set(e.moments.flatMap((m) => m.tracks)).size; const net = r.skipped ? new Set(lists[0].paths.filter((p) => /^\\\\/.test(p))).size : 0;
+  return { n: total - net, lost: all - total + net, name: r.root || e.name, how: r.how, where: dj.APPS[a].kind === 'serato' ? '' : r.where.join(', '), event: evPub(e) };
+}
+async function evCopy(id) {
+  busy('scan', 'apply', 'undo'); const e = evGet(id);
+  const r = TEST ? { filePaths: [path.join(TEST, 'pendrive')] } : await dialog.showOpenDialog(win, { title: 'Elegí el pendrive o la carpeta', properties: ['openDirectory', 'createDirectory'] });
+  const dest = r.filePaths && r.filePaths[0]; if (!dest) return null;
+  const plan_ = EV.copyPlan(e, (i) => { const p = live(i); if (!p) return undefined; const x = resolve(T()[i], S()); return { path: p, artist: x.artist, title: x.title }; }, dest);
+  if (!plan_.length) throw new Error('El evento todavía no tiene canciones');
+  const need = plan_.reduce((a, x) => a + (T()[x.id].size || 0), 0); try { const s = await fsp.statfs(dest); if (s.bavail * s.bsize < need) throw new Error('No entra: hace falta más espacio en ese disco'); } catch (x) { if (/No entra/.test(x.message)) throw x; }
+  return job('copy', 'Copiando el evento', async (prog, stop) => {
+    let n = 0; let had = 0; const errors = []; const ok = [];
+    // Si el evento ya se había copiado acá, las copias se renombran al orden nuevo; las que sobran van a «_Sacadas».
+    const k = lower(dest); const prev = ((e.copies || {})[k] || []).filter((x) => { try { return fs.statSync(x.to).size === x.size; } catch { return false; } });
+    const want = new Map(plan_.map((x) => [x.id + '|' + path.dirname(x.to), x])); const again = new Map(plan_.map((x) => [x.id, x])); const staged = [];
+    for (const x of prev) { const w = want.get(x.id + '|' + path.dirname(x.to)) || again.get(x.id); if (w && w.to === x.to) { again.delete(x.id); continue; } const tmp = `${x.to}.ordenamix-parte`; try { fs.renameSync(x.to, tmp); staged.push({ tmp, x, w }); } catch { /* en uso: queda donde está */ } }
+    for (const { tmp, x, w } of staged) { try { if (w && !fs.existsSync(w.to)) { fs.mkdirSync(path.dirname(w.to), { recursive: true }); fs.renameSync(tmp, w.to); } else { const top = path.join(dest, path.relative(dest, x.to).split(path.sep)[0], '_Sacadas'); fs.mkdirSync(top, { recursive: true }); let to = path.join(top, path.basename(x.to)); for (let q = 2; fs.existsSync(to); q++) to = path.join(top, `${q} - ${path.basename(x.to)}`); fs.renameSync(tmp, to); } } catch (err) { errors.push(`${path.basename(x.to)}: ${err.message}`); } }
+    for (let i = 0; i < plan_.length && !stop(); i++) {
+      const x = plan_[i];
+      try { await fsp.mkdir(path.dirname(x.to), { recursive: true }); const s = fs.existsSync(x.to) && fs.statSync(x.to); if (s && s.size === T()[x.id].size) had++; else { await org.safeCopy(x.from, x.to); n++; } ok.push({ id: x.id, to: x.to, size: fs.statSync(x.to).size }); } catch (err) { errors.push(`${path.basename(x.to)}: ${err.message}`); if (err.code === 'ENOSPC') break; }
+      prog(i + 1, plan_.length, path.basename(x.to));
+    }
+    const now = evs.data.list.find((x) => x.id === id); if (now) { now.copies = { ...now.copies, [k]: ok }; const ks = Object.keys(now.copies); if (ks.length > 10) delete now.copies[ks[0]]; evs.flush(); }
+    return { n, had, errors: errors.slice(0, 50), dest };
+  });
 }
 
 /* ---------- Ajustes ---------- */
@@ -347,6 +411,7 @@ function setSettings(p) {
   if ('fastMin' in p) s.fastMin = Math.max(s.slowMax + 1, int(p.fastMin, 80, 200) || 120);
   for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates']) if (k in p) s[k] = !!p[k];
   if ('country' in p && /^[a-z]{2}$/.test(p.country)) s.country = p.country;
+  if ('theme' in p && ['auto', 'dark', 'light'].includes(p.theme)) { s.theme = p.theme; nativeTheme.themeSource = p.theme === 'auto' ? 'system' : p.theme; }
   if ('djApp' in p && own(dj.APPS, p.djApp)) s.djApp = p.djApp;
   if (Array.isArray(p.custom)) {
     s.custom = p.custom.slice(0, 200).map((c) => ({ id: /^[a-z0-9]{4,32}$/.test(c.id) ? c.id : newId(), name: str(c.name, 80), genres: (Array.isArray(c.genres) ? c.genres : []).slice(0, 30).map((g) => str(g, 60)), yearFrom: int(c.yearFrom, 1900, 2100), yearTo: int(c.yearTo, 1900, 2100), energyFrom: int(c.energyFrom, 1, 6), energyTo: int(c.energyTo, 1, 6), bpmFrom: int(c.bpmFrom, 40, 250), bpmTo: int(c.bpmTo, 40, 250), artist: str(c.artist, 80), version: str(c.version, 20), charts: !!c.charts })).filter((c) => c.name);
@@ -384,9 +449,9 @@ const EXT_OK = /^https:\/\/(?:www\.deezer\.com|music\.apple\.com|github\.com|www
 /* ---------- Puerta entre la ventana y el sistema ---------- */
 const isIds = (x) => x === null || x === undefined || (Array.isArray(x) && x.length <= 200000 && x.every((i) => typeof i === 'string' && /^[0-9a-f]{16}$/.test(i)));
 const api = {
-  state: () => ({ settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
+  state: () => ({ events: evs.data.list.map(evPub), templates: EV.TEMPLATES, settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
   addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
-  removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); delete T()[t.id]; } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
+  removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
   pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
   pickSerato: async () => { const r = await dialog.showOpenDialog(win, { title: 'Elegí tu carpeta _Serato_', properties: ['openDirectory'] }); const f = r.filePaths && r.filePaths[0]; if (f) { if (!/^_serato_$/i.test(path.basename(f))) throw new Error('La carpeta tiene que llamarse _Serato_'); S().seratoDir = f; cfg.save(200); } return pub(); },
   scan: () => { busy('apply', 'undo'); return scan(); },
@@ -407,6 +472,8 @@ const api = {
   openDest: () => { if (S().dest && fs.existsSync(S().dest)) return shell.openPath(S().dest); return ''; },
   link: (u) => { if (typeof u === 'string' && EXT_OK.test(u)) return shell.openExternal(u); return null; },
   update: () => checkUpdate(),
+  evSave: (e) => evSave(e), evSuggest: (e, m, s) => evSuggest(e, m, s), evSend: (id) => evSend(id), evCopy: (id) => evCopy(id),
+  evDelete: (id) => { evGet(id); evs.data.list = evs.data.list.filter((x) => x.id !== id); evs.save(300); },
 };
 function exportOnlyChart(name, paths) {
   // Se agrega sin borrar lo demás: una lista aparte con el nombre del ranking.
@@ -434,6 +501,15 @@ ipcMain.handle('api', async (e, name, ...args) => {
 /* ---------- Ventana ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const AUDIO = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg' };
+// Tapas: se leen del archivo a medida que se ven; quedan unas pocas en memoria.
+const covers = new Map(); let coverBytes = 0;
+async function cover(t) {
+  const k = `${t.id}:${t.mtime}`; if (covers.has(k)) return covers.get(k);
+  const c = await call('cover', t.path, null, 'covers').catch(() => null);
+  covers.set(k, c); coverBytes += c ? c.data.length : 0;
+  while (coverBytes > 6e7 || covers.size > 3000) { const [k0, v0] = covers.entries().next().value; covers.delete(k0); coverBytes -= v0 ? v0.data.length : 0; }
+  return c;
+}
 function serve(ses) {
   ses.protocol.handle('app', async (req) => {
     const u = new URL(req.url); const base = { ui: path.join(__dirname, 'ui'), analysis: path.join(__dirname, 'analysis') }[u.hostname];
@@ -443,6 +519,12 @@ function serve(ses) {
     try { return new Response(await fsp.readFile(f), { headers: { 'Content-Type': MIME[path.extname(f)], 'X-Content-Type-Options': 'nosniff' } }); } catch { return new Response('', { status: 404 }); }
   });
   ses.protocol.handle('media', async (req) => {
+    const mu = new URL(req.url);
+    if (mu.hostname === 'cover') {
+      const id = mu.pathname.slice(1); const c = own(T(), id) ? await cover(T()[id]) : null;
+      return c ? new Response(c.data, { headers: { 'Content-Type': c.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'max-age=3600' } }) : new Response('', { status: 404 });
+    }
+    if (mu.hostname !== 'track') return new Response('', { status: 404 });
     // Solo canciones de la biblioteca, por identificador: la ventana nunca ve ni pide rutas.
     const id = new URL(req.url).pathname.slice(1); const t = own(T(), id) && T()[id]; if (!t) return new Response('', { status: 404 });
     let st; try { st = await fsp.stat(t.path); } catch { return new Response('', { status: 404 }); }
@@ -466,14 +548,16 @@ app.whenReady().then(async () => {
   session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(?:app|media|devtools|blob|data):/.test(d.url) }));
   for (const ss of [session.defaultSession, session.fromPartition('servicios')]) { ss.setSpellCheckerLanguages([]); ss.setSpellCheckerEnabled(false); }
   serve(session.defaultSession);
-  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
+  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', theme: 'dark', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
   lib = new Store(path.join(D(), 'biblioteca.json'), { tracks: {}, charts: {}, ignored: [], best: {} });
-  await loadSecrets(); startEngine();
+  evs = new Store(path.join(D(), 'eventos.json'), { list: [], paths: {} });
+  await loadSecrets(); startEngine(); startEngine('covers');
   const netSession = session.fromPartition('servicios');
   online = new Online({ fetch: (u, o) => netSession.fetch(u, o), userAgent: `OrdenaMix/${pkg.version} (${pkg.repoSlug ? 'https://github.com/' + pkg.repoSlug : 'app de escritorio para DJs'})`, keys: () => secrets, country: () => S().country });
   if (TEST && global.__mockFetch) online.fetch = global.__mockFetch;
+  nativeTheme.themeSource = S().theme === 'auto' ? 'system' : S().theme === 'light' ? 'light' : 'dark';
   Menu.setApplicationMenu(null);
-  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#13232d', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#101c24' : '#f3f6f7', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
     if (jobs.apply || jobs.undo) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }
@@ -482,5 +566,5 @@ app.whenReady().then(async () => {
   win.loadURL('app://ui/index.html');
 });
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-app.on('will-quit', () => { try { cfg && cfg.flush(); lib && lib.flush(); } catch { /* nada */ } });
+app.on('will-quit', () => { try { cfg && cfg.flush(); lib && lib.flush(); evs && evs.flush(); } catch { /* nada */ } });
 app.on('window-all-closed', () => app.quit());

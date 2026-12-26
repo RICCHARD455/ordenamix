@@ -21,25 +21,49 @@ const dur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(
 const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const call = (...a) => window.mix.call(...a);
 
-const st = { tracks: new Map(), view: 'biblioteca', sort: 'added', dir: 1, q: '', genre: '', epoch: '', energy: null, gap: '', sel: new Set(), jobs: {}, dups: null, plan: null, chart: null, last: null };
+const st = { events: [], noCover: new Set(), ev: null, mo: null, tracks: new Map(), view: 'biblioteca', sort: 'added', dir: 1, q: '', genre: '', epoch: '', energy: null, gap: '', sel: new Set(), jobs: {}, dups: null, plan: null, chart: null, last: null };
 let I; // datos iniciales
 
-function toast(msg, bad) { const t = h('div', { class: 'toast' + (bad ? ' malo' : '') }, msg); $('#toasts').append(t); setTimeout(() => t.remove(), bad ? 9000 : 5000); }
+function toast(msg, bad, act) { const t = h('div', { class: 'toast' + (bad ? ' malo' : '') }, h('span', null, msg), act ? btn(act[0], () => { act[1](); t.remove(); }, 'link') : null); $('#toasts').append(t); setTimeout(() => t.remove(), bad || act ? 9000 : 5000); }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); return undefined; } }
-const btn = (txt, fn, cls = '', a = {}) => h('button', { class: 'btn ' + cls, type: 'button', onclick: fn, ...a }, txt);
+// Mientras la acción no termina, el botón queda apagado: un doble clic no la repite.
+const btn = (txt, fn, cls = '', a = {}) => h('button', { class: 'btn ' + cls, type: 'button', onclick: async (e) => { const b = e.currentTarget; if (b.dataset.va) return; b.dataset.va = '1'; try { await fn(e); } finally { delete b.dataset.va; } }, ...a }, txt);
 const bars = (n) => h('span', { class: `int n${n}`, role: 'img', 'aria-label': n ? `Intensidad ${n} de 6, ${ENERGY[n]}` : 'Sin medir', title: n ? `${n} ${ENERGY[n]}` : 'Sin medir' }, [1, 2, 3, 4, 5, 6].map(() => h('i')));
 const app = () => I.apps.find((a) => a.id === I.settings.djApp);
 
 /* ---------- Navegación ---------- */
-const VIEWS = { biblioteca: ['Biblioteca', vLibrary], organizar: ['Organizar', vOrganize], repetidas: ['Repetidas', vDups], rankings: ['Rankings', vCharts], historial: ['Historial', vHistory], ajustes: ['Ajustes', vSettings] };
+const ICON = {
+  biblioteca: 'M4 5h16M4 10h10M4 15h7M17 11v7M17 11l3-1M15.2 18a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 0 0-3.6 0', eventos: 'M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1M8 3.5V8M16 3.5V8M4 11h16M9.5 15.5l1.8 1.8 3.4-3.6',
+  organizar: 'M3.5 7a1 1 0 0 1 1-1H9l2 2.5h8.5a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1zM12 12v4M10 14h4', repetidas: 'M9 9h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1M5 15H4.6A1 1 0 0 1 4 14V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v.5',
+  rankings: 'M5 20v-6M12 20V4M19 20v-10', historial: 'M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4 9M4 4.5V9h4.5M12 8v4.5l3 1.8', ajustes: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 7m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M9 17m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  mas: 'M12 5v14M5 12h14', tilde: 'M5 12.5l4.5 4.5L19 7.5', x: 'M6 6l12 12M18 6L6 18', sube: 'M12 19V5M6 11l6-6 6 6', baja: 'M12 5v14M6 13l6 6 6-6', vuelve: 'M19 12H5M11 6l-6 6 6 6', magia: 'M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8zM19 16v4M17 18h4', lapiz: 'M5 19l1-4L16 5l3 3L9 18z', manija: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', volumen: 'M5 10v4h3l4 3.5v-11L8 10zM15.5 9.5a4 4 0 0 1 0 5M18 7a7.5 7.5 0 0 1 0 10',
+};
+const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', ICON[n]); s.append(p); return s; };
+const icBtn = (n, label, fn, a = {}) => h('button', { type: 'button', class: 'ico', 'aria-label': label, title: label, onclick: (e) => { e.stopPropagation(); fn(e); }, ...a }, icon(n));
+const VIEWS = { biblioteca: ['Biblioteca', vLibrary], eventos: ['Eventos', vEvents], organizar: ['Organizar', vOrganize], repetidas: ['Repetidas', vDups], rankings: ['Rankings', vCharts], historial: ['Historial', vHistory], ajustes: ['Ajustes', vSettings] };
 function nav() {
-  const c = { biblioteca: st.tracks.size, repetidas: st.dups ? st.dups.filter((g) => g.sure).length : 0 };
-  $('#nav').replaceChildren(h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'),
-    ...Object.entries(VIEWS).map(([k, [n]]) => h('button', { type: 'button', 'aria-current': st.view === k ? 'page' : null, onclick: () => go(k) }, n, c[k] ? h('span', { class: 'cant' }, N(c[k])) : null)),
+  const c = { biblioteca: st.tracks.size, eventos: st.events.length, repetidas: st.dups ? st.dups.filter((g) => g.sure).length : 0 };
+  const soon = upcoming().slice(0, 4);
+  add($('#nav').replaceChildren() || $('#nav'),h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'),
+    ...Object.entries(VIEWS).map(([k, [n]]) => h('button', { type: 'button', class: 'ir', 'aria-current': st.view === k ? 'page' : null, onclick: () => { if (k === 'eventos') st.ev = null; go(k); } }, icon(k), h('span', null, n), c[k] ? h('span', { class: 'cant' }, N(c[k])) : null)),
+    soon.length ? h('div', { class: 'prox' }, h('h2', null, 'Próximos eventos'), soon.map((e) => h('button', { type: 'button', onclick: () => { st.ev = e.id; go('eventos'); } }, h('b', null, e.name), h('span', null, dateText(e.date, { weekday: 'short', day: 'numeric', month: 'short' }))))) : '',
     h('div', { class: 'pie' }, `Versión ${I.version}`));
 }
 function go(v) { st.view = v; render(); $('#main').focus({ preventScroll: true }); }
-function render() { nav(); const m = $('#main'); m.replaceChildren(); m.scrollTop = 0; VIEWS[st.view][1](m); }
+function render(keep) {
+  const m = $('#main'); const y = m.scrollTop; const l = $('.halladas'); const ly = l ? l.scrollTop : 0; const f = document.activeElement; const inside = m.contains(f); const lab = inside && f.getAttribute('aria-label');
+  nav(); m.replaceChildren(); VIEWS[st.view][1](m); m.scrollTop = keep ? y : 0; if (!keep) return;
+  const n = $('.halladas'); if (n) n.scrollTop = ly;
+  if (inside) { const t = lab && [...m.querySelectorAll('[aria-label]')].find((e) => e.getAttribute('aria-label') === lab); (t || m).focus({ preventScroll: true }); }
+}
+const evNow = (id) => st.events.find((x) => x.id === id);
+const hue = (s) => { let x = 7; for (const c of String(s)) x = (x * 31 + c.charCodeAt(0)) % 360; return x; };
+// Tapa del archivo; si no trae, un cuadrado con la inicial y un color propio de cada artista.
+function cover(t, cls = '') {
+  const b = h('span', { class: `tapa ${cls}`, 'aria-hidden': 'true' }, (t.artist || t.title || '?').trim()[0].toUpperCase()); b.style.setProperty('--h', hue(t.artist || t.title));
+  if (!st.noCover.has(t.id)) { const i = h('img', { src: `media://cover/${t.id}`, alt: '', loading: 'lazy', decoding: 'async', onload: () => { b.classList.add('con'); }, onerror: () => { st.noCover.add(t.id); i.remove(); } }); b.append(i); }
+  return b;
+}
 
 /* ---------- Biblioteca ---------- */
 let rows = []; let drawRows = null; let refreshLib = null;
@@ -70,7 +94,7 @@ function vLibrary(m) {
     sel('Época', st.epoch, [['', 'Todas las épocas'], ['new', `Nueva (${yr - s.newYears + 1} a ${yr})`], ['mid', 'Intermedia'], ['classic', `Clásicos (hasta ${yr - s.classicAge})`], ['none', 'Sin año']], (v) => { st.epoch = v; }),
     sel('Mostrar', st.gap, [['', 'Mostrar todo'], ['ranking', 'Están en un ranking'], ['genero', 'Les falta el género'], ['anio', 'Les falta el año'], ['error', 'No se pudieron medir'], ['falta', 'Archivo no encontrado']], (v) => { st.gap = v; })));
   const acc = h('div', { class: 'acc', hidden: true }); m.append(acc);
-  const H = 48; const inner = h('div'); inner.style.position = 'relative'; const vis = h('div', { class: 'vis', tabindex: 0, 'aria-label': 'Canciones' }, inner);
+  const H = 58; const inner = h('div'); inner.style.position = 'relative'; const vis = h('div', { class: 'vis', tabindex: 0, 'aria-label': 'Canciones' }, inner);
   const all = h('input', { type: 'checkbox', 'aria-label': 'Seleccionar todas las que se ven', onchange: (e) => { if (e.target.checked) rows.forEach((t) => st.sel.add(t.id)); else st.sel.clear(); bar(); drawRows(true); } });
   const enc = h('div', { class: 'enc' });
   const head = () => enc.replaceChildren(all, h('span'), ...[['title', 'Canción'], ['genre', 'Género'], ['year', 'Año'], ['bpm', 'BPM'], ['energy', 'Intensidad'], ['camelot', 'Tono'], ['state', 'Popularidad']].map(([k, n]) => h('button', { type: 'button', 'aria-sort': st.sort === k ? (st.dir > 0 ? 'ascending' : 'descending') : null, onclick: () => { if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = ['year', 'energy'].includes(k) ? -1 : 1; } head(); upd(); } }, n + (st.sort === k ? (st.dir > 0 ? ' ▲' : ' ▼') : ''))));
@@ -96,13 +120,13 @@ function vLibrary(m) {
   vis.addEventListener('scroll', () => drawRows(), { passive: true });
   function bar() {
     const n = st.sel.size; acc.hidden = !n; all.checked = n > 0 && n >= rows.length; const ids = () => [...st.sel];
-    acc.replaceChildren(h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mandar a una carpeta', () => folderDialog(ids())), btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); }));
+    acc.replaceChildren(h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mandar a una carpeta', () => folderDialog(ids())), st.events.length ? btn('Sumar a un evento', () => toEventDialog(ids())) : null, btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); }));
   }
   function upd() {
     const base = filtered(true); const cnt = [0, 0, 0, 0, 0, 0, 0]; base.forEach((t) => { cnt[t.energy]++; });
     rows = st.energy === null ? base : base.filter((t) => t.energy === st.energy);
     if (st.sort !== 'added') { const k = KEY[st.sort]; rows.sort((x, y) => { const p = k(x); const q = k(y); return (p < q ? -1 : p > q ? 1 : 0) * st.dir; }); }
-    crate.replaceChildren(...[1, 2, 3, 4, 5, 6, 0].filter((e) => e || cnt[0] || st.energy === 0).map((e) => { const b = h('button', { type: 'button', class: `b${e}${st.energy !== null ? ' hay' : ''}`, 'aria-pressed': st.energy === e ? 'true' : 'false', onclick: () => { st.energy = st.energy === e ? null : e; upd(); } }, ENERGY[e], h('span', null, N(cnt[e]))); b.style.flexGrow = String(1 + Math.sqrt(cnt[e])); return b; }));
+    const top = Math.max(1, ...cnt); crate.replaceChildren(...[1, 2, 3, 4, 5, 6, 0].filter((e) => e || cnt[0] || st.energy === 0).map((e) => { const col = h('i', { class: `b${e}` }); col.style.height = `${cnt[e] ? 8 + 92 * Math.sqrt(cnt[e] / top) : 3}%`; return h('button', { type: 'button', class: st.energy !== null ? 'hay' : '', 'aria-pressed': st.energy === e ? 'true' : 'false', onclick: () => { st.energy = st.energy === e ? null : e; upd(); } }, h('span', { class: 'col' }, col), h('b', null, ENERGY[e]), h('span', { class: 'n' }, N(cnt[e]))); }));
     const genres = new Map(); for (const t of st.tracks.values()) if (t.genre) genres.set(t.genre, (genres.get(t.genre) || 0) + 1);
     gs.replaceChildren(h('option', { value: '' }, 'Todos los géneros'), ...[...genres].sort((x, y) => y[1] - x[1]).map(([g, n]) => h('option', { value: g, selected: g === st.genre }, `${g} (${N(n)})`)));
     title.textContent = rows.length === st.tracks.size ? pl(rows.length, 'canción', 'canciones') : `${N(rows.length)} de ${N(st.tracks.size)} canciones`;
@@ -124,20 +148,28 @@ const runAnalyze = (ids, f) => guard(async () => { const r = await call('analyze
 const runOnline = (ids, f) => guard(async () => { const r = await call('online', ids, f); if (r.offline) toast('No hay respuesta de los servicios de música. Revisá la conexión y probá de nuevo.', true); else if (r.total) toast(`Año y género: ${N(r.found)} encontradas de ${N(r.total)}`); });
 
 /* ---------- Reproductor ---------- */
-const audio = h('audio', { controls: true }); let playing = '';
-audio.addEventListener('pause', () => marks()); audio.addEventListener('play', () => marks()); audio.addEventListener('error', () => { if (audio.src) toast('No se puede escuchar este archivo acá', true); });
-const marks = () => document.querySelectorAll('.play').forEach((b) => b.replaceChildren(svg(b.dataset.id === playing && !audio.paused ? PAUSE : PLAY)));
-const playBtn = (t) => h('button', { type: 'button', class: 'play', 'data-id': t.id, 'aria-label': `Escuchar ${t.title}`, onclick: (e) => { e.stopPropagation(); toggle(t); } }, svg(t.id === playing && !audio.paused ? PAUSE : PLAY));
+const audio = h('audio'); let playing = '';
+audio.addEventListener('error', () => { if (audio.getAttribute('src')) toast('No se puede escuchar este archivo acá', true); });
+const marks = () => { document.querySelectorAll('.play').forEach((b) => { const on = b.dataset.id === playing && !audio.paused; b.classList.toggle('sonando', b.dataset.id === playing); b.querySelector('.pp').replaceChildren(svg(on ? PAUSE : PLAY)); }); };
+audio.addEventListener('pause', marks); audio.addEventListener('play', marks);
+// La tapa es el botón de escuchar.
+const playBtn = (t) => h('button', { type: 'button', class: 'play' + (t.id === playing ? ' sonando' : ''), 'data-id': t.id, 'aria-label': `Escuchar ${t.title || t.name}`, onclick: (e) => { e.stopPropagation(); toggle(t); } }, cover(t), h('span', { class: 'pp' }, svg(t.id === playing && !audio.paused ? PAUSE : PLAY)));
+const seek = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Posición', oninput: () => { if (audio.duration) audio.currentTime = (seek.value / 1000) * audio.duration; } }); const tA = h('span', { class: 'num suave' }, '0:00'); const tB = h('span', { class: 'num suave' });
+const vol = h('input', { type: 'range', min: 0, max: 100, value: 80, 'aria-label': 'Volumen', oninput: () => { audio.volume = vol.value / 100; vol.style.setProperty('--v', `${vol.value}%`); } }); audio.volume = 0.8; vol.style.setProperty('--v', '80%');
+audio.addEventListener('timeupdate', () => { const p = audio.duration ? (audio.currentTime / audio.duration) * 1000 : 0; seek.value = p; seek.style.setProperty('--v', `${p / 10}%`); tA.textContent = dur(Math.floor(audio.currentTime)); }); audio.addEventListener('loadedmetadata', () => { tB.textContent = dur(Math.floor(audio.duration || 0)); });
 function toggle(t) {
   if (playing === t.id && !audio.paused) { audio.pause(); return; }
-  if (playing !== t.id) { playing = t.id; audio.src = `media://track/${t.id}`; $('#player').hidden = false; $('#player').replaceChildren(h('div', { class: 'reng2' }, h('b', null, t.title || t.name), h('div', { class: 'suave' }, t.artist)), audio, h('button', { type: 'button', class: 'ico', 'aria-label': 'Cerrar reproductor', onclick: () => { audio.pause(); audio.removeAttribute('src'); playing = ''; $('#player').hidden = true; } }, '×')); }
+  if (playing !== t.id) {
+    playing = t.id; audio.src = `media://track/${t.id}`; const P = $('#player'); P.hidden = false;
+    P.replaceChildren(playBtn(t), h('div', { class: 'tt' }, h('b', null, t.title || t.name), h('span', null, t.artist)), h('div', { class: 'pista' }, tA, seek, tB), h('div', { class: 'dato' }, bars(t.energy), t.bpm ? h('span', { class: 'num' }, `${Math.round(t.bpm)} BPM`) : null, t.camelot ? h('span', { class: 'num' }, t.camelot) : null), h('label', { class: 'vol' }, icon('volumen'), vol), icBtn('x', 'Cerrar reproductor', () => { audio.pause(); playing = ''; audio.removeAttribute('src'); P.hidden = true; marks(); }));
+  }
   audio.play().catch(() => {});
 }
 
 /* ---------- Diálogos ---------- */
 function dialog(title, body, okText, onOk) {
   const d = h('dialog', { 'aria-label': title }); const err = h('p', { class: 'mal' });
-  d.append(h('form', { method: 'dialog', onsubmit: async (e) => { e.preventDefault(); try { await onOk(); d.close(); } catch (x) { err.textContent = x.message; } } }, h('h2', null, title), body, err, h('div', { class: 'fin' }, btn('Cancelar', () => d.close()), h('button', { class: 'btn pri', type: 'submit' }, okText))));
+  d.append(h('form', { method: 'dialog', onsubmit: async (e) => { e.preventDefault(); if (d.dataset.va) return; d.dataset.va = '1'; try { await onOk(); d.close(); } catch (x) { err.textContent = x.message; } finally { delete d.dataset.va; } } }, h('h2', null, title), body, err, h('div', { class: 'fin' }, btn('Cancelar', () => d.close()), h('button', { class: 'btn pri', type: 'submit' }, okText))));
   d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
 }
 const genreOptions = (cur) => [h('option', { value: '' }, 'Automático'), ...I.genres.flatMap((g) => [h('option', { value: `${g.name}|`, selected: cur === `${g.name}|` }, g.name), ...g.subs.map((s) => h('option', { value: `${g.name}|${s}`, selected: cur === `${g.name}|${s}` }, `   ${g.name}: ${s}`))])];
@@ -191,7 +223,7 @@ function vOrganize(m) {
   const move = (i, d) => { const l = o.levels; [l[i], l[i + d]] = [l[i + d], l[i]]; change(); };
   const left = h('div', null,
     h('section', { class: 'sec' }, h('h2', null, 'Carpetas'), h('div', { class: 'chips' }, PRE.map(([n, l]) => h('button', { type: 'button', 'aria-pressed': String(l.join() === o.levels.join()), onclick: () => { o.levels = [...l]; change(); } }, n))),
-      h('p', { class: 'suave' }, '\u00a0'), h('div', null, o.levels.map((l, i) => h('div', { class: 'nivel' }, h('span', null, LV[l]), h('button', { type: 'button', class: 'ico', 'aria-label': `Subir ${LV[l]}`, disabled: !i, onclick: () => move(i, -1) }, '↑'), h('button', { type: 'button', class: 'ico', 'aria-label': `Bajar ${LV[l]}`, disabled: i === o.levels.length - 1, onclick: () => move(i, 1) }, '↓'), h('button', { type: 'button', class: 'ico', 'aria-label': `Sacar ${LV[l]}`, onclick: () => { o.levels.splice(i, 1); change(); } }, '×')))),
+      h('p', { class: 'suave' }, '\u00a0'), h('div', null, o.levels.map((l, i) => h('div', { class: 'nivel' }, h('span', null, LV[l]), h('button', { type: 'button', class: 'ico', 'aria-label': `Subir ${LV[l]}`, disabled: !i, onclick: () => move(i, -1) }, icon('sube')), h('button', { type: 'button', class: 'ico', 'aria-label': `Bajar ${LV[l]}`, disabled: i === o.levels.length - 1, onclick: () => move(i, 1) }, icon('baja')), h('button', { type: 'button', class: 'ico', 'aria-label': `Sacar ${LV[l]}`, onclick: () => { o.levels.splice(i, 1); change(); } }, icon('x'))))),
       o.levels.length < 5 ? h('select', { 'aria-label': 'Agregar nivel', onchange: (e) => { if (e.target.value) { o.levels.push(e.target.value); change(); } } }, h('option', { value: '' }, 'Agregar otro nivel'), I.levels.filter((l) => !o.levels.includes(l.id)).map((l) => h('option', { value: l.id }, l.name))) : null,
       chk(o, 'newApart', 'Música nueva en una carpeta aparte', `«Música nueva ${s.newYears > 1 ? `${I.year - s.newYears + 1}-` : ''}${I.year}». Cuántos años cuentan como nuevos se cambia en Ajustes.`), chk(o, 'classicApart', 'Clásicos en una carpeta aparte', `«Clásicos hasta ${I.year - s.classicAge}»`)),
     h('section', { class: 'sec' }, h('h2', null, 'Tus propias carpetas'), s.custom.length ? s.custom.map((c, i) => h('div', { class: 'fila' }, h('span', { class: 't' }, c.name), btn('Editar', () => ruleDialog(c, change), 'link'), btn('Eliminar', () => guard(async () => { I.settings = await call('settings', { custom: s.custom.filter((_, j) => j !== i) }); change(); }), 'link'))) : h('p', { class: 'suave' }, 'Creá carpetas con tus reglas, como «Entrada», «Cumbia 2000s» o «Cierre».'), btn('Crear carpeta', () => ruleDialog({}, change))),
@@ -225,6 +257,102 @@ function drawResult(el, r) {
   const v = { copy: 'copiadas', move: 'movidas', lists: 'procesadas' }[r.mode];
   el.append(h('div', { class: 'aviso' }, h('b', null, r.cancelled ? 'Se detuvo antes de terminar' : 'Listo'), h('p', null, r.mode === 'lists' ? '' : `${pl(r.done, 'canción', 'canciones')} ${v}. `, r.nErrors ? `${pl(r.nErrors, 'problema', 'problemas')}.` : ''), r.lists ? h('p', null, r.lists.how) : null, r.lists && I.settings.djApp !== 'serato' ? h('p', { class: 'suave' }, r.lists.where.join(', ')) : null, r.mode === 'move' ? h('p', null, `Para volver todo atrás, andá a Historial.`) : null, r.mode !== 'lists' ? btn('Abrir la carpeta', () => call('openDest')) : null));
   if (r.errors.length) el.append(h('h2', null, 'Problemas'), h('div', { class: 'arbol' }, r.errors.map((e) => h('div', { class: 'arch' }, `${e.path}: ${e.error}`))));
+}
+
+/* ---------- Eventos ---------- */
+const dateText = (d, o) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('es-AR', o) : '');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const upcoming = () => st.events.filter((e) => e.date && e.date >= today()).sort((a, b) => (a.date < b.date ? -1 : 1));
+const long = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+const songs = (m) => m.tracks.map((i) => st.tracks.get(i)).filter(Boolean);
+const secs = (l) => l.reduce((a, t) => a + (t.dur || 0), 0);
+const allSongs = (e) => e.moments.flatMap(songs);
+const putEv = (e) => { const i = st.events.findIndex((x) => x.id === e.id); if (i < 0) st.events.push(e); else st.events[i] = e; return e; };
+let saving = Promise.resolve();
+// Los cambios se ven al instante y se guardan en orden.
+function saveEv(e, redraw = true) { putEv(e); if (redraw) render(true); saving = saving.then(() => call('evSave', e)).then((r) => { const c = st.events.find((x) => x.id === r.id); if (c) c.sentTo = r.sentTo; }).catch((x) => toast(x.message, true)); return saving; }
+// La curva del evento: una barra por canción, alta y roja cuando sube la noche.
+function curve(e, big) {
+  const c = h('div', { class: 'curva' + (big ? ' grande' : ''), role: 'img', 'aria-label': `Intensidad del evento a lo largo de ${pl(allSongs(e).length, 'canción', 'canciones')}` });
+  for (const m of e.moments) { const l = songs(m); if (!l.length && !big) continue; const bars_ = h('div', { class: 'barras' }, l.map((t) => { const b = h('i', { class: `c${t.energy}`, title: big ? `${t.title} - ${t.artist}` : null }); b.style.height = `${16 + t.energy * 14}%`; return b; })); const w = h('div', { class: 'tramo' }, bars_, big ? h('span', null, m.name) : null); w.style.flexGrow = String(Math.max(l.length, big ? 3 : 1)); c.append(w); }
+  return c;
+}
+function vEvents(m) {
+  const e = st.ev && st.events.find((x) => x.id === st.ev); if (e) return vEvent(m, e);
+  const old = st.events.filter((x) => !x.date || x.date < today()).sort((a, b) => (a.date > b.date ? -1 : 1));
+  m.append(h('header', { class: 'cab' }, h('div', null, h('h1', null, 'Eventos'), h('p', null, `Armá la música de cada fecha y pasala lista a ${app().name}.`)), btn('Crear evento', newEvent, 'pri', { disabled: !st.tracks.size })));
+  const b = h('div', { class: 'cuerpo' }); m.append(b);
+  if (!st.events.length) { b.append(h('div', { class: 'vacio' }, h('h2', null, st.tracks.size ? 'Todavía no armaste ningún evento' : 'Primero agregá tu música'), h('p', null, st.tracks.size ? 'Elegí la fecha y los géneros que vas a usar. OrdenaMix te propone las canciones por momento, y vos cambiás lo que quieras.' : 'Los eventos se arman con las canciones de tu biblioteca.'), st.tracks.size ? btn('Crear mi primer evento', newEvent, 'pri') : btn('Elegir carpeta', addFolder, 'pri'))); return; }
+  const card = (x) => { const l = allSongs(x); return h('button', { type: 'button', class: 'evento', onclick: () => { st.ev = x.id; st.mo = null; render(); } },
+    h('span', { class: 'dia' }, x.date ? [h('b', null, String(Number(x.date.slice(8)))), h('span', null, dateText(x.date, { month: 'short' }))] : h('span', null, 'Sin fecha')),
+    h('span', { class: 'que' }, h('b', null, x.name), h('span', null, [x.date && dateText(x.date, { weekday: 'long' }), x.place, l.length ? `${pl(l.length, 'canción', 'canciones')}, ${long(secs(l))}` : 'Sin canciones'].filter(Boolean).join(', '))), curve(x), h('span', { class: 'estado' }, x.sentTo ? `En ${x.sentTo}` : 'Sin pasar')); };
+  const up = upcoming(); if (up.length) b.append(...up.map(card)); if (old.length) b.append(up.length ? h('h2', { class: 'sep' }, 'Anteriores y sin fecha') : '', ...old.map(card));
+}
+function newEvent() {
+  const f = { name: h('input', { type: 'text', placeholder: 'Playlist sábado', maxlength: 80, required: true, autofocus: true }), date: h('input', { type: 'date' }), place: h('input', { type: 'text', placeholder: 'Opcional', maxlength: 80 }) };
+  let tpl = 'blanco'; const g = new Set(); const cnt = new Map(); for (const t of st.tracks.values()) if (t.genre) cnt.set(t.genre, (cnt.get(t.genre) || 0) + 1);
+  const tps = h('div', { class: 'moldes' }); const chips = h('div', { class: 'chips' }); const auto = h('input', { type: 'checkbox', checked: true }); const mins = h('select', null, [60, 90, 120, 180, 240, 300, 360].map((n) => h('option', { value: n, selected: n === 180 }, long(n * 60)))); const ml = h('label', null, 'Cuánto dura', mins);
+  const drawT = () => { tps.replaceChildren(...I.templates.map((t) => h('button', { type: 'button', 'aria-pressed': String(t.id === tpl), onclick: () => { tpl = t.id; drawT(); } }, h('b', null, t.name), h('span', null, t.moments.length > 1 ? `${t.moments.length} momentos, ${long(t.moments.reduce((a, x) => a + x.minutes, 0) * 60)}` : 'Una sola lista')))); ml.hidden = tpl !== 'blanco'; }; drawT();
+  const drawG = () => chips.replaceChildren(...[...cnt].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([n, c]) => h('button', { type: 'button', 'aria-pressed': String(g.has(n)), onclick: () => { if (g.has(n)) g.delete(n); else g.add(n); drawG(); } }, n, h('span', { class: 'c' }, N(c))))); drawG();
+  dialog('Crear evento', h('div', null, h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Nombre', f.name), h('label', null, 'Fecha', f.date), h('label', null, 'Lugar', f.place)), h('h3', null, 'Cómo lo dividís'), tps, h('div', { class: 'campos' }, ml), h('h3', null, 'Qué géneros vas a usar'), cnt.size ? chips : h('p', { class: 'suave' }, 'Tu biblioteca todavía no tiene géneros. Tocá «Completar datos» en Biblioteca.'), h('p', { class: 'suave nota' }, 'Si no elegís ninguno, se usan todos.'),
+    h('label', { class: 'op' }, auto, h('span', null, 'Proponerme las canciones', h('small', null, 'Elige de tu biblioteca por género, intensidad y BPM. Después cambiás lo que quieras.')))), 'Crear evento', async () => {
+    const T_ = I.templates.find((t) => t.id === tpl); const main = (x) => { const a = I.genres.find((q) => q.name === x || q.subs.includes(x)); return a ? a.name : x; };
+    const moments = structuredClone(T_.moments).map((x) => { if (tpl === 'blanco') x.minutes = Number(mins.value); if (g.size) { const k = [...new Set(x.genres.map(main))].filter((q) => g.has(q)); x.genres = k.length ? k : [...g]; } return x; });
+    let e = await call('evSave', { name: f.name.value, date: f.date.value, place: f.place.value, moments });
+    if (auto.checked) { const s = await call('evSuggest', e, null, Date.now() % 1e8); for (const x of e.moments) x.tracks = s[x.id] || []; e = await call('evSave', e); }
+    putEv(e); st.ev = e.id; st.mo = null; st.view = 'eventos'; render(); const n = allSongs(e).length; const flojos = e.moments.filter((x) => x.minutes && secs(songs(x)) < x.minutes * 30).map((x) => x.name); if (auto.checked) toast(n ? `Te propuse ${pl(n, 'canción', 'canciones')}.${flojos.length ? ` Te falta música de esos géneros para: ${flojos.slice(0, 4).join(', ')}${flojos.length > 4 ? ` y ${flojos.length - 4} más` : ''}.` : ''}` : 'No encontré canciones con esos géneros. Sumalas a mano desde la derecha.', !n);
+  });
+}
+function momentDialog(e, x) {
+  const g = new Set(x ? x.genres : []); const chips = h('div', { class: 'chips' }); const f = { name: h('input', { type: 'text', value: x ? x.name : '', placeholder: 'Tanda de cuarteto', maxlength: 60, required: true }), minutes: h('input', { type: 'number', min: 0, max: 720, value: x ? x.minutes : 45 }) };
+  const es = (k, t) => (f[k] = h('select', null, h('option', { value: 0 }, t), [1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n, selected: !!x && x[k] === n }, `${n} ${ENERGY[n]}`)))); const yr = (k) => (f[k] = h('input', { type: 'number', min: 1900, max: 2100, value: x && x[k] ? x[k] : '' }));
+  const drawG = () => chips.replaceChildren(...[...g].map((q) => h('button', { type: 'button', 'aria-pressed': 'true', title: 'Sacar', onclick: () => { g.delete(q); drawG(); } }, `${q} ×`)), h('select', { 'aria-label': 'Sumar género', onchange: (ev) => { const [a, b] = ev.target.value.split('|'); if (a) g.add(b || a); drawG(); } }, h('option', { value: '' }, 'Sumar género'), genreOptions('').slice(1))); drawG();
+  dialog(x ? 'Editar momento' : 'Agregar momento', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Nombre', f.name), h('div', { class: 'ancho' }, h('span', { class: 'suave' }, 'Géneros'), chips), h('label', null, 'Duración en minutos', f.minutes), h('span'), h('label', null, 'Intensidad desde', es('energyFrom', 'Cualquiera')), h('label', null, 'Intensidad hasta', es('energyTo', 'Cualquiera')), h('label', null, 'Desde el año', yr('yearFrom')), h('label', null, 'Hasta el año', yr('yearTo'))), x ? 'Guardar momento' : 'Agregar momento', async () => {
+    const n = { ...(x || { tracks: [] }), name: f.name.value, genres: [...g] }; for (const k of ['minutes', 'energyFrom', 'energyTo', 'yearFrom', 'yearTo']) n[k] = Number(f[k].value) || 0;
+    await saving; const now = evNow(e.id); if (!now) return; const old = x && now.moments.find((y) => y.id === x.id); if (old) n.tracks = old.tracks;
+    const r = await call('evSave', { ...now, moments: x ? now.moments.map((y) => (y.id === x.id ? n : y)) : [...now.moments, n] }); if (!x) st.mo = r.moments[r.moments.length - 1].id; putEv(r); render(true);
+  });
+}
+function eventInfo(e) {
+  const f = { name: h('input', { type: 'text', value: e.name, maxlength: 80, required: true }), date: h('input', { type: 'date', value: e.date }), place: h('input', { type: 'text', value: e.place, maxlength: 80 }), notes: h('textarea', { rows: 4, maxlength: 1000 }, e.notes) };
+  dialog('Datos del evento', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Nombre', f.name), h('label', null, 'Fecha', f.date), h('label', null, 'Lugar', f.place), h('label', { class: 'ancho' }, 'Notas (pedidos del cliente, temas que no van)', f.notes)), 'Guardar datos', async () => { await saving; const now = evNow(e.id); if (!now) return; putEv(await call('evSave', { ...now, name: f.name.value, date: f.date.value, place: f.place.value, notes: f.notes.value })); render(true); });
+}
+let drag = null;
+function vEvent(m, e) {
+  if (!st.mo || !e.moments.some((x) => x.id === st.mo)) st.mo = e.moments[0].id; const cur = e.moments.find((x) => x.id === st.mo); const all = allSongs(e); const lost = e.moments.reduce((a, x) => a + x.tracks.length, 0) - all.length; const gone = all.filter((t) => t.missing).length + lost;
+  const used = new Set(e.moments.flatMap((x) => x.tracks)); const goal = e.moments.reduce((a, x) => a + x.minutes, 0) * 60;
+  const fill = (id) => guard(async () => { await saving; const s = await call('evSuggest', e, id, (Date.now() % 1e8) + 1); let n = 0; for (const x of e.moments) { const has = new Set(e.moments.flatMap((y) => y.tracks)); const add_ = (s[x.id] || []).filter((i) => !has.has(i)); n += add_.length; x.tracks.push(...add_); } if (n) { toast(`Sumé ${pl(n, 'canción', 'canciones')}`); saveEv(e); } else toast('No hay más canciones que cumplan. Probá con otros géneros o agregalas desde la derecha.', true); });
+  m.append(h('header', { class: 'cab evcab' }, h('div', { class: 'fila' }, icBtn('vuelve', 'Volver a Eventos', () => { st.ev = null; render(); }), h('div', null, h('h1', null, e.name), h('p', null, [e.date && dateText(e.date, { weekday: 'long', day: 'numeric', month: 'long' }), e.place, `${pl(all.length, 'canción', 'canciones')}, ${long(secs(all))}${goal ? ` de ${long(goal)}` : ''}`].filter(Boolean).join(', ')))),
+    h('div', { class: 'fila' }, btn('Datos y notas', () => eventInfo(e)), btn('Copiar a un pendrive', () => guard(async () => { await saving; const r = await call('evCopy', e.id); if (r) toast(`${pl(r.n, 'canción copiada', 'canciones copiadas')}${r.had ? `, ${N(r.had)} ya estaban` : ''}${r.errors.length ? `. No se pudo con ${N(r.errors.length)}: ${r.errors[0]}` : ''}`, r.errors.length > 0); }), '', { disabled: !all.length }),
+      btn(`Pasar a ${app().name}`, () => guard(async () => { await saving; const r = await call('evSend', e.id); const now = evNow(e.id); if (now) now.sentTo = r.event.sentTo; render(true); note(`«${r.name}» ya está lista`, h('div', null, h('p', null, `${pl(r.n, 'canción', 'canciones')}${e.moments.length > 1 ? ', con una lista para cada momento' : ''}. ${r.how}`), I.settings.djApp === 'serato' ? h('p', { class: 'suave' }, 'Para verlas en el orden que armaste, ordená la caja por la columna «#».') : null, r.where ? h('p', { class: 'suave' }, r.where) : null, r.lost ? h('p', { class: 'mal' }, `${pl(r.lost, 'canción no se encontró', 'canciones no se encontraron')} en el disco.`) : null)); }), 'pri', { disabled: !all.length }))));
+  if (e.notes) m.append(h('p', { class: 'notas' }, e.notes)); if (gone) m.append(h('p', { class: 'aviso malo' }, `${pl(gone, 'canción ya no está', 'canciones ya no están')} en la carpeta de música. Revisá si falta conectar un disco.`));
+  m.append(curve(e, true));
+  const moveTo = (id, from, to, at) => { const a = e.moments.find((x) => x.id === from); const b = e.moments.find((x) => x.id === to); const i = a.tracks.indexOf(id); if (i < 0 || (a !== b && b.tracks.includes(id))) return; a.tracks.splice(i, 1); if (a === b && i < at) at--; b.tracks.splice(at, 0, id); saveEv(e); };
+  const drop = (el, mo, at) => { const half = (ev) => { if (!el.classList.contains('tema')) return 0; const q = el.getBoundingClientRect(); return ev.clientY > q.top + q.height / 2 ? 1 : 0; }; el.addEventListener('dragover', (ev) => { if (drag) { ev.preventDefault(); const d = half(ev); el.classList.toggle('sobre', !d); el.classList.toggle('bajo', !!d); } }); el.addEventListener('dragleave', () => el.classList.remove('sobre', 'bajo')); el.addEventListener('drop', (ev) => { ev.preventDefault(); ev.stopPropagation(); if (drag) moveTo(drag.id, drag.mo, mo, at + half(ev)); }); };
+  const row = (x, id, i) => {
+    const t = st.tracks.get(id); if (!t) return h('div', { class: 'tema' }, h('span'), h('span', { class: 'num suave' }, i + 1), h('span'), h('span', { class: 'mal' }, 'Ya no está en la biblioteca'), h('span'), h('span'), h('span'), h('span'), icBtn('x', 'Sacar', () => { x.tracks.splice(i, 1); saveEv(e); }));
+    const p = i ? st.tracks.get(x.tracks[i - 1]) : null; let j = 0; if (p && p.bpm && t.bpm) { const o = [t.bpm, t.bpm * 2, t.bpm / 2].map((v) => v - p.bpm).sort((a, b) => Math.abs(a) - Math.abs(b))[0]; if (Math.abs(o) > p.bpm * 0.08) j = Math.round(o); }
+    const r = h('div', { class: 'tema', draggable: 'true', tabindex: 0, 'aria-label': `${i + 1}, ${t.title}, ${t.artist}. Alt y flechas para mover`, onkeydown: (ev) => { if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) { ev.preventDefault(); const k = i + (ev.key === 'ArrowUp' ? -1 : 1); if (k < 0 || k >= x.tracks.length) return; x.tracks.splice(i, 1); x.tracks.splice(k, 0, id); saveEv(e); const q = document.querySelectorAll(`[data-mo="${x.id}"] .tema`)[k]; if (q) q.focus(); } } },
+      h('span', { class: 'man' }, icon('manija')), h('span', { class: 'num suave' }, i + 1), playBtn(t), h('div', { class: 'tt' }, h('b', null, t.title), h('span', null, t.artist)), h('span', { class: 'num suave' }, t.genre ? t.sub || t.genre : ''),
+      h('span', { class: 'num', title: j ? `Salto de ${j > 0 ? '+' : ''}${j} BPM con la anterior` : '' }, t.bpm ? Math.round(t.bpm) : '', j ? h('small', null, ` ${j > 0 ? '+' : ''}${j}`) : null), h('span', { class: 'num' }, t.camelot), bars(t.energy), icBtn('x', `Sacar ${t.title}`, () => { x.tracks.splice(i, 1); saveEv(e); }));
+    r.addEventListener('dragstart', (ev) => { drag = { id, mo: x.id }; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', t.title); r.classList.add('va'); }); r.addEventListener('dragend', () => { drag = null; r.classList.remove('va'); }); drop(r, x.id, i); return r;
+  };
+  const block = (x, k) => { const l = songs(x); const s = secs(l); const mv = (d) => { e.moments.splice(k, 1); e.moments.splice(k + d, 0, x); saveEv(e); };
+    const pr = h('progress', { max: Math.max(1, x.minutes * 60), value: Math.min(s, x.minutes * 60), 'aria-label': 'Tiempo cubierto' }); const end = h('div', { class: 'soltar' }, l.length ? '' : 'Sin canciones. Completalo solo o sumá desde la derecha.'); drop(end, x.id, x.tracks.length);
+    return h('section', { class: 'momento' + (x.id === st.mo ? ' activo' : ''), 'data-mo': x.id }, h('header', { onclick: () => { if (st.mo !== x.id) { st.mo = x.id; render(true); } } }, h('div', null, h('h2', null, h('button', { type: 'button', class: 'plano', 'aria-pressed': String(x.id === st.mo) }, x.name)), h('p', { class: 'suave' }, `${pl(x.tracks.length, 'canción', 'canciones')}, ${long(s)}${x.minutes ? ` de ${long(x.minutes * 60)}` : ''}${x.genres.length ? `. ${x.genres.slice(0, 4).join(', ')}${x.genres.length > 4 ? ` y ${x.genres.length - 4} más` : ''}` : ''}`), x.minutes ? pr : null),
+      h('div', { class: 'fila junta' }, x.minutes && s < x.minutes * 60 * 0.95 ? btn('Completar', (ev) => { ev.stopPropagation(); st.mo = x.id; fill(x.id); }) : null, icBtn('lapiz', `Editar ${x.name}`, () => momentDialog(e, x)), k ? icBtn('sube', `Subir ${x.name}`, () => mv(-1)) : null, k < e.moments.length - 1 ? icBtn('baja', `Bajar ${x.name}`, () => mv(1)) : null, e.moments.length > 1 ? icBtn('x', `Eliminar ${x.name}`, () => { e.moments.splice(k, 1); saveEv(e); toast(`Eliminaste «${x.name}»`, false, ['Recuperar', () => { const now = evNow(e.id); if (!now || now.moments.some((y) => y.id === x.id)) return; now.moments.splice(Math.min(k, now.moments.length), 0, x); saveEv(now); }]); }) : null)), x.tracks.map((id, i) => row(x, id, i)), end); };
+  // Panel para sumar música al momento elegido
+  const q = st.evq || (st.evq = { t: '', g: '', e: 0 }); const res = h('div', { class: 'halladas' }); const gs = [...new Set([...st.tracks.values()].map((t) => t.genre).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const find = () => { const w = fold(q.t).split(/\s+/).filter(Boolean); const out = []; for (const t of st.tracks.values()) { if (t.missing || (!w.length && used.has(t.id)) || (q.g && t.genre !== q.g) || (q.e && t.energy !== q.e)) continue; if (w.length) { const s = t._s || (t._s = fold(`${t.artist} ${t.title} ${t.name} ${t.genre} ${t.sub} ${t.year}`)); if (!w.every((y) => s.includes(y))) continue; } out.push(t); }
+    out.sort((a, b) => used.has(a.id) - used.has(b.id) || (b.charts.length ? 200 : b.pop) - (a.charts.length ? 200 : a.pop)); res.replaceChildren(...(out.length ? out.slice(0, 80).map((t) => h('div', { class: 'hallada' }, playBtn(t), h('div', { class: 'tt' }, h('b', null, t.title), h('span', null, [t.artist, t.bpm ? `${Math.round(t.bpm)} BPM` : ''].filter(Boolean).join(', '))), bars(t.energy), used.has(t.id) ? h('span', { class: 'ya', title: 'Ya está en el evento' }, icon('tilde')) : icBtn('mas', `Sumar ${t.title} a ${cur.name}`, (ev) => { cur.tracks.push(t.id); saveEv(e); }))) : [h('p', { class: 'suave' }, 'No hay canciones con ese filtro.')]), out.length > 80 ? h('p', { class: 'suave' }, `Se muestran 80 de ${N(out.length)}. Escribí para afinar.`) : ''); };
+  const inp = h('input', { type: 'search', placeholder: 'Canción, artista o género', value: q.t, 'aria-label': 'Buscar en tu música', oninput: (ev) => { q.t = ev.target.value; find(); } }); const eb = h('div', { class: 'niveles', role: 'group', 'aria-label': 'Intensidad' }); const drawE = () => eb.replaceChildren(...[1, 2, 3, 4, 5, 6].map((n) => h('button', { type: 'button', class: `b${n}`, title: `${n} ${ENERGY[n]}`, 'aria-label': ENERGY[n], 'aria-pressed': String(q.e === n), onclick: () => { q.e = q.e === n ? 0 : n; drawE(); find(); } }, n))); drawE();
+  const side = h('aside', { class: 'sumar' }, h('h2', null, `Sumar a ${cur.name}`), inp, h('select', { 'aria-label': 'Género', onchange: (ev) => { q.g = ev.target.value; find(); } }, h('option', { value: '' }, 'Todos los géneros'), gs.map((g) => h('option', { value: g, selected: g === q.g }, g))), eb, res); find();
+  m.append(h('div', { class: 'evento-cuerpo' }, h('div', { class: 'momentos' }, e.moments.map(block), h('div', { class: 'fila' }, btn('Agregar momento', () => momentDialog(e, null)), btn('Completar todo', () => fill(null)), btn('Duplicar evento', () => guard(async () => { await saving; const r = await call('evSave', { ...e, id: '', name: `${e.name} (copia)`.slice(0, 80), date: '', moments: e.moments.map((x) => ({ ...x, id: '' })) }); putEv(r); st.ev = r.id; render(); })), btn('Eliminar evento', () => dialog('Eliminar evento', h('p', null, `Se elimina «${e.name}» de OrdenaMix. Tus canciones y las listas que ya pasaste a tu programa quedan como están.`), 'Eliminar evento', async () => { await saving; await call('evDelete', e.id); st.events = st.events.filter((x) => x.id !== e.id); st.ev = null; render(); }), 'link'))), side));
+}
+function note(title, body) { const d = h('dialog', { 'aria-label': title }, h('h2', null, title), body, h('div', { class: 'fin' }, btn('Entendido', () => d.close(), 'pri'))); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); }
+function toEventDialog(ids) {
+  const s = h('select', { onchange: () => drawM() }, [...upcoming(), ...st.events.filter((e) => !e.date || e.date < today())].map((e) => h('option', { value: e.id, selected: e.id === st.ev }, e.name + (e.date ? `, ${dateText(e.date, { day: 'numeric', month: 'short' })}` : '')))); const mo = h('select'); const drawM = () => { const e = st.events.find((x) => x.id === s.value); mo.replaceChildren(...(e ? e.moments : []).map((x) => h('option', { value: x.id }, x.name))); }; drawM();
+  dialog('Sumar a un evento', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Evento', s), h('label', { class: 'ancho' }, 'Momento', mo)), 'Sumar canciones', async () => { const e = st.events.find((x) => x.id === s.value); const x = e.moments.find((y) => y.id === mo.value); const n = ids.filter((i) => !x.tracks.includes(i)); x.tracks.push(...n); await saveEv(e, false); toast(n.length ? `Sumé ${pl(n.length, 'canción', 'canciones')} a ${e.name}` : 'Ya estaban en ese momento'); });
 }
 
 /* ---------- Repetidas ---------- */
@@ -275,6 +403,7 @@ function vSettings(m) {
   const key = (k, t) => { const i = h('input', { type: 'password', autocomplete: 'off', placeholder: s.keys[k] ? 'Guardada' : 'Pegar acá' }); return h('label', { class: 'ancho' }, t, h('span', { class: 'fila junta' }, i, btn('Guardar', () => guard(async () => { I.settings = await call('keys', { [k]: i.value }); toast(i.value ? 'Clave guardada' : 'Clave eliminada'); render(); })))); };
   m.append(h('header', { class: 'cab' }, h('h1', null, 'Ajustes')), h('div', { class: 'cuerpo dos' }, h('div', null,
     h('section', { class: 'sec' }, h('h2', null, 'Programa de DJ'), h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Mezclo con', appSelect())), h('p', { class: 'suave' }, app().how), s.djApp === 'serato' ? h('div', { class: 'fila' }, h('span', { class: 'suave' }, s.seratoDir || 'Carpeta _Serato_: la de siempre, en Música'), btn('Cambiar', () => guard(async () => { I.settings = await call('pickSerato'); render(); }), 'link')) : null),
+    h('section', { class: 'sec' }, h('h2', null, 'Apariencia'), h('div', { class: 'chips' }, [['dark', 'Oscuro'], ['light', 'Claro'], ['auto', 'Como Windows']].map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(s.theme === v), onclick: () => save({ theme: v }).then(theme) }, n)))),
     h('section', { class: 'sec' }, h('h2', null, 'Carpetas de música'), s.folders.map((f) => h('div', { class: 'fila' }, h('span', null, f), btn('Quitar de la lista', () => guard(async () => { I.settings = await call('removeFolder', f); render(); }), 'link'))), btn('Agregar carpeta', addFolder)),
     h('section', { class: 'sec' }, h('h2', null, 'Qué es nuevo, clásico, lento o rápido'), h('div', { class: 'campos' }, h('label', null, 'Es nueva si salió en los últimos (años)', num('newYears', 1, 10)), h('label', null, 'Es un clásico después de (años)', num('classicAge', 5, 60)), h('label', null, 'Es lenta debajo de (BPM)', num('slowMax', 60, 130)), h('label', null, 'Es rápida desde (BPM)', num('fastMin', 80, 200)))),
     h('section', { class: 'sec' }, h('h2', null, 'De dónde salen los datos'), chk('trustTagBpm', 'Usar el BPM que ya trae la canción', 'Si tu programa de DJ ya la analizó, suele ser el mejor dato.'), chk('trustTagGenre', 'Tener en cuenta el género que ya trae la canción', 'Desactivalo si tus archivos vienen con géneros mal puestos.'), chk('precise', 'Buscar el año de estreno original', 'Suma MusicBrainz para no confundir compilados y reediciones. Tarda alrededor de un segundo por canción.'), h('div', { class: 'campos' }, h('label', null, 'País para buscar', h('select', { onchange: (e) => save({ country: e.target.value }) }, COUNTRIES.map(([v, n]) => h('option', { value: v, selected: v === s.country }, n))))))),
@@ -291,4 +420,6 @@ let lazy = 0;
 window.mix.on('tracks', (l) => { const was = st.tracks.size; for (const t of l) st.tracks.set(t.id, t); if (!was && st.view === 'biblioteca') { render(); return; } if (!lazy) lazy = setTimeout(() => { lazy = 0; nav(); if (st.view === 'biblioteca' && refreshLib) refreshLib(); }, 500); });
 window.mix.on('gone', (ids) => { for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(); });
 window.mix.on('settings', (s) => { I.settings = s; });
-(async () => { I = await call('state'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; render(); })();
+window.mix.on('events', (l) => { st.events = l; });
+(async () => { I = await call('state'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; theme(); render(); })();
+function theme() { document.documentElement.dataset.tema = I.settings.theme; }
