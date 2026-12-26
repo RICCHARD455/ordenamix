@@ -1,0 +1,204 @@
+'use strict';
+// Arma el plan de carpetas (sin tocar nada), lo ejecuta y lo deshace.
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const { safeName } = require('./names');
+const { energyFolder } = require('./classify');
+const { buildTagPatch, NO_WRITE } = require('./tags');
+const { hashFile } = require('./duplicates');
+
+const DUP_FOLDER = '_Repetidas';
+const LEVELS = {
+  genre: { name: 'Género', of: (r) => r.genre || 'Sin género' },
+  sub: { name: 'Subgénero', of: (r) => r.sub || null },
+  year: { name: 'Año', of: (r) => (r.year ? String(r.year) : 'Sin año') },
+  decade: { name: 'Década', of: (r) => (r.year ? `Años ${Math.floor(r.year / 10) * 10}` : 'Sin año') },
+  epoch: { name: 'Época (nueva, intermedia, clásico)', of: (r) => r.epoch.name },
+  energy: { name: 'Intensidad', of: (r) => energyFolder(r.energy) },
+  speed: { name: 'Velocidad (lenta, media, rápida)', of: (r) => r.speed.name },
+  artist: { name: 'Artista', of: (r) => r.main || 'Artista desconocido' },
+  version: { name: 'Versión (original, remix, extended)', of: (r) => r.version },
+};
+
+function matchesRule(r, c) {
+  const inR = (v, a, b) => (!a && !b) || (v && (!a || v >= a) && (!b || v <= b));
+  if (c.genres && c.genres.length && !c.genres.includes(r.genre) && !c.genres.includes(r.sub)) return false;
+  if (!inR(r.year, c.yearFrom, c.yearTo) || !inR(r.energy, c.energyFrom, c.energyTo) || !inR(r.bpm, c.bpmFrom, c.bpmTo)) return false;
+  if (c.artist && !r.artist.toLowerCase().includes(String(c.artist).toLowerCase())) return false;
+  if (c.version && r.version !== c.version) return false;
+  if (c.charts && !(r.charts && r.charts.length)) return false;
+  // Una carpeta sin ninguna condición es manual: solo recibe lo que se le asigne a mano.
+  return !!((c.genres && c.genres.length) || c.yearFrom || c.yearTo || c.energyFrom || c.energyTo || c.bpmFrom || c.bpmTo || c.artist || c.version || c.charts);
+}
+
+function foldersFor(t, r, o) {
+  const custom = o.custom || [];
+  const manual = t.man && t.man.folder && custom.find((c) => c.id === t.man.folder);
+  const c = manual || custom.find((x) => matchesRule(r, x));
+  if (c) return [c.name];
+  const out = [];
+  let levels = o.levels;
+  if (r.epoch.id === 'new' && o.newApart) { out.push(r.epoch.name); levels = levels.filter((l) => l !== 'epoch'); }
+  if (r.epoch.id === 'classic' && o.classicApart) { out.push(r.epoch.name); levels = levels.filter((l) => l !== 'epoch'); }
+  for (const l of levels) { const v = LEVELS[l] && LEVELS[l].of(r); if (v) out.push(v); }
+  return out;
+}
+
+/** items: [{t, r}], groups: salida de findDuplicates */
+function buildPlan(items, o, groups = []) {
+  const byId = new Map(items.map((x) => [x.t.id, x]));
+  const dup = new Map();
+  if (o.dupMode !== 'off') {
+    for (const g of groups) {
+      if (!g.sure) continue;
+      const ids = g.ids.filter((id) => byId.has(id));
+      if (ids.length < 2) continue;
+      const best = ids.includes(g.best) ? g.best : ids[0];
+      const folder = safeName(`${g.artist} - ${g.title}`, 90);
+      for (const id of ids) if (o.dupMode === 'all' || id !== best) dup.set(id, folder);
+    }
+  }
+  const used = new Set();
+  const ops = [];
+  let bytes = 0;
+  for (const { t, r } of items) {
+    const isDup = dup.has(t.id);
+    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)] : foldersFor(t, r, o)).map((f) => safeName(f, 90));
+    const ext = path.extname(t.path);
+    const base = o.rename && r.title && !isDup ? safeName((r.artist ? `${r.artist} - ` : '') + r.title, 120) : safeName(path.basename(t.path, ext), 150);
+    const dir = o.mode === 'lists' ? '' : path.join(o.dest, ...folders);
+    let to = t.path; let already = false;
+    if (o.mode !== 'lists') {
+      const srcKey = path.resolve(t.path).toLowerCase();
+      for (let i = 1; ; i++) {
+        to = path.join(dir, `${base}${i > 1 ? ` (${i})` : ''}${ext}`);
+        const k = to.toLowerCase();
+        if (o.mode === 'copy' && t.copyTo && t.copyTo.toLowerCase() === k && !used.has(k) && o.exists && o.exists(to)) { already = true; break; }
+        if (!used.has(k) && (k === srcKey || !o.exists || !o.exists(to, t))) break;
+        if (i > 9999) throw new Error('Demasiados archivos con el mismo nombre');
+      }
+      used.add(to.toLowerCase());
+    }
+    const same = already || path.resolve(to).toLowerCase() === path.resolve(t.path).toLowerCase();
+    // Con "copiar", los originales no se tocan nunca: las etiquetas van solo a la copia.
+    const patch = o.write && !NO_WRITE.has(ext.toLowerCase()) && !isDup && !already && !(same && o.mode === 'copy') ? buildTagPatch(t.tag, r, o.write) : {};
+    ops.push({ id: t.id, from: t.path, to, folders, dup: isDup, same, already, patch, size: t.size });
+    if (!same) bytes += t.size || 0;
+  }
+  return { ops, bytes, dups: dup.size };
+}
+
+function summarize(plan) {
+  const root = { name: '', n: 0, kids: {} };
+  for (const op of plan.ops) {
+    let node = root; node.n++;
+    for (const f of op.folders) { node = node.kids[f] || (node.kids[f] = { name: f, n: 0, kids: {} }); node.n++; }
+  }
+  return root;
+}
+
+async function safeCopy(from, to) {
+  const tmp = `${to}.ordenamix-parte`;
+  await fsp.copyFile(from, tmp);
+  const [a, b] = await Promise.all([fsp.stat(from), fsp.stat(tmp)]);
+  if (a.size !== b.size) { await fsp.unlink(tmp); throw new Error('La copia quedó incompleta'); }
+  const fh = await fsp.open(tmp, 'r+'); await fh.sync(); await fh.close();
+  if (fs.existsSync(to)) { await fsp.unlink(tmp); throw new Error('Ya existe un archivo con ese nombre'); }
+  await fsp.rename(tmp, to);
+  try { await fsp.utimes(to, a.atime, a.mtime); } catch { /* nada */ }
+}
+
+async function safeMove(from, to, hash = hashFile) {
+  if (fs.existsSync(to)) throw new Error('Ya existe un archivo con ese nombre');
+  try { await fsp.rename(from, to); } catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    // Otro disco: copiar, comprobar byte a byte y recién ahí borrar el original.
+    await safeCopy(from, to);
+    const [h1, h2] = await Promise.all([hash(from), hash(to)]);
+    if (h1 !== h2) { await fsp.unlink(to); throw new Error('La copia no coincide con el original'); }
+    await fsp.unlink(from);
+  }
+}
+
+async function makeDirs(dir, log) {
+  const missing = [];
+  let d = dir;
+  while (!fs.existsSync(d)) { missing.unshift(d); const up = path.dirname(d); if (up === d) break; d = up; }
+  await fsp.mkdir(dir, { recursive: true });
+  for (const m of missing) log({ k: 'dir', path: m });
+}
+
+/** Ejecuta el plan y anota cada paso en el historial ANTES y DESPUÉS de hacerlo. */
+async function execute(plan, o, { journal, writeTags, peekTags = async () => ({}), onProgress = () => {}, cancelled = () => false }) {
+  const fd = fs.openSync(journal, 'a');
+  const log = (x) => { fs.writeSync(fd, JSON.stringify(x) + '\n'); };
+  const res = { done: 0, skipped: 0, errors: [], results: [], cancelled: false };
+  try {
+    log({ k: 'start', at: Date.now(), mode: o.mode, dest: o.dest, total: plan.ops.length });
+    for (let i = 0; i < plan.ops.length; i++) {
+      if (cancelled()) { res.cancelled = true; break; }
+      const op = plan.ops[i];
+      try {
+        const st = await fsp.stat(op.from);
+        if (!st.isFile()) throw new Error('No es un archivo');
+        const tagged = Object.keys(op.patch || {}).length > 0;
+        const moving = !op.same && o.mode !== 'lists';
+        if (moving) {
+          await makeDirs(path.dirname(op.to), log);
+          log({ k: 'try', id: op.id, op: o.mode, from: op.from, to: op.to });
+          if (o.mode === 'move') fs.fsyncSync(fd); // el historial tiene que quedar en el disco antes de tocar el original
+          if (o.mode === 'move') await safeMove(op.from, op.to); else await safeCopy(op.from, op.to);
+          log({ k: o.mode, id: op.id, from: op.from, to: op.to });
+        }
+        // En modo "listas" los archivos no se mueven; las etiquetas solo se tocan si el usuario lo pidió.
+        const target = moving || op.already ? op.to : op.from;
+        if (tagged) {
+          try {
+            log({ k: 'tags', id: op.id, path: target, old: await peekTags(target, Object.keys(op.patch)) });
+            await writeTags(target, op.patch);
+          } catch (e) { res.errors.push({ path: target, error: 'Etiquetas: ' + e.message }); }
+        }
+        if (moving && o.mode === 'copy') { const s2 = await fsp.stat(op.to); log({ k: 'stat', to: op.to, size: s2.size, mtime: s2.mtimeMs }); }
+        if (moving || tagged) res.done++; else res.skipped++;
+        res.results.push({ id: op.id, path: target, moved: moving && o.mode === 'move', copied: moving && o.mode === 'copy', tagged });
+      } catch (e) {
+        res.errors.push({ path: op.from, error: e.code === 'ENOENT' ? 'El archivo ya no está' : e.code === 'EBUSY' || e.code === 'EPERM' ? 'Está en uso o sin permiso (cerrá el programa de DJ)' : e.code === 'ENOSPC' ? 'No hay más espacio en el disco' : e.message });
+        if (e.code === 'ENOSPC') { res.cancelled = true; break; }
+      }
+      onProgress(i + 1, plan.ops.length, op.to);
+    }
+    log({ k: 'end', at: Date.now(), done: res.done, errors: res.errors.length });
+  } finally { fs.closeSync(fd); }
+  return res;
+}
+
+const readJournal = (file) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+
+/** Deshace en orden inverso. trash(path) manda a la papelera; nunca se borra definitivo. */
+async function undo(journal, { writeTags, trash, onProgress = () => {} }) {
+  const lines = readJournal(journal);
+  const copyMode = (lines[0] || {}).mode === 'copy';
+  const stats = new Map(lines.filter((l) => l.k === 'stat').map((l) => [l.to, l]));
+  const finished = new Set(lines.filter((l) => l.k === 'copy' || l.k === 'move').map((l) => l.to));
+  const res = { restored: 0, kept: [], errors: [], moved: [], retagged: [] };
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    try {
+      if (l.k === 'tags' && !copyMode) { if (fs.existsSync(l.path)) { await writeTags(l.path, l.old); res.retagged.push(l.path); res.restored++; } } else if (l.k === 'move' || (l.k === 'try' && l.op === 'move' && !finished.has(l.to) && fs.existsSync(l.to) && !fs.existsSync(l.from))) {
+        if (!fs.existsSync(l.to)) { if (fs.existsSync(l.from)) continue; throw new Error('El archivo ya no está donde se había dejado'); }
+        await fsp.mkdir(path.dirname(l.from), { recursive: true });
+        await safeMove(l.to, l.from); res.restored++; res.moved.push({ id: l.id, path: l.from });
+      } else if (l.k === 'copy' && fs.existsSync(l.to)) {
+        const s = stats.get(l.to); const now = await fsp.stat(l.to);
+        const untouched = s && now.size === s.size && Math.abs(now.mtimeMs - s.mtime) < 2500;
+        // Si la copia cambió después (cues nuevos, por ejemplo) o el original ya no está, se conserva.
+        if (untouched && fs.existsSync(l.from)) { await trash(l.to); res.restored++; } else res.kept.push(l.to);
+      } else if (l.k === 'dir') { try { await fsp.rmdir(l.path); } catch { /* no está vacía */ } }
+    } catch (e) { res.errors.push({ path: l.to || l.path, error: e.message }); }
+    onProgress(lines.length - i, lines.length);
+  }
+  return res;
+}
+
+module.exports = { LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };

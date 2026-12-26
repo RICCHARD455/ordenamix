@@ -1,0 +1,486 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStorage, powerSaveBlocker, Menu } = require('electron');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const { execFile } = require('child_process');
+const { Worker } = require('worker_threads');
+const { Store } = require('./core/store');
+const { DEFAULTS, resolve } = require('./core/classify');
+const { EXTS } = require('./core/tags');
+const { Online } = require('./core/online');
+const { GENRES } = require('./core/genres');
+const { norm } = require('./core/names');
+const org = require('./core/organizer');
+const dj = require('./core/djapps');
+
+const pkg = require('../package.json');
+const TEST = !app.isPackaged && process.env.ORDENAMIX_TEST;
+if (TEST) app.setPath('userData', path.join(TEST, 'datos'));
+if (!app.requestSingleInstanceLock()) app.quit();
+app.enableSandbox();
+// Sin conexiones propias de Chromium (diccionarios, componentes): la app solo habla con los servicios de música.
+for (const f of ['disable-component-update', 'disable-background-networking', 'disable-domain-reliability', 'no-pings']) app.commandLine.appendSwitch(f);
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: 'media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
+
+let win; let host; let engine; let lib; let cfg; let online; let secrets = {};
+const D = () => app.getPath('userData');
+const jobs = {}; // trabajos en curso: { cancel }
+let plan = null; let dupGroups = []; let blocker = null;
+
+/* ---------- Motor en otro hilo ---------- */
+const calls = new Map(); let callN = 0;
+function startEngine() {
+  engine = new Worker(path.join(__dirname, 'core', 'engine.js'));
+  engine.on('message', (m) => { const c = calls.get(m.n); if (!c) return; if (m.p !== undefined) { c.prog && c.prog(m.p); return; } calls.delete(m.n); if (m.ok) c.ok(m.v); else c.no(new Error(m.e)); });
+  engine.on('error', (e) => { for (const c of calls.values()) c.no(e); calls.clear(); startEngine(); });
+}
+const call = (fn, arg, prog) => new Promise((ok, no) => { callN++; calls.set(callN, { ok, no, prog }); engine.postMessage({ n: callN, fn, arg }); });
+
+/* ---------- Biblioteca ---------- */
+const S = () => cfg.data;
+const T = () => lib.data.tracks;
+const newId = () => crypto.randomBytes(8).toString('hex');
+function light(t) {
+  const r = resolve(t, S());
+  return { id: t.id, name: t.name, dir: path.dirname(t.path), ext: t.ext, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues || 0,
+    missing: !!t.missing, artist: r.artist, title: r.title, version: r.version, year: r.year, yearFrom: r.yearFrom, epoch: r.epoch, genre: r.genre, sub: r.sub, genreFrom: r.genreFrom,
+    bpm: r.bpm, bpmFrom: r.bpmFrom, speed: r.speed, energy: r.energy, energyFrom: r.energyFrom, camelot: r.camelot, pop: r.pop, charts: r.charts, folder: (t.man || {}).folder || '',
+    analyzed: !!(t.an && t.an.energy), anError: (t.an && t.an.error) || '', on: t.on ? { ok: t.on.ok, reason: t.on.reason || '', sources: t.on.sources || [], years: t.on.years || {} } : null };
+}
+const send = (ch, x) => { if (win && !win.isDestroyed()) win.webContents.send(ch, x); };
+let dirty = new Set(); let dirtyTimer = null;
+function touch(t) {
+  dirty.add(t.id); lib.save();
+  if (!dirtyTimer) dirtyTimer = setTimeout(() => { const l = [...dirty].map((id) => T()[id]).filter(Boolean).map(light); dirty = new Set(); dirtyTimer = null; send('tracks', l); }, 350);
+}
+const items = (ids) => (ids ? ids.map((i) => T()[i]).filter(Boolean) : Object.values(T())).filter((t) => !t.missing).map((t) => ({ t, r: resolve(t, S()) }));
+
+/* ---------- Trabajos con progreso ---------- */
+async function job(name, label, fn) {
+  if (jobs[name]) throw new Error('Eso ya está en marcha');
+  const j = jobs[name] = { cancelled: false };
+  if (!blocker) blocker = powerSaveBlocker.start('prevent-app-suspension');
+  let last = 0;
+  const prog = (done, total, note) => { const now = Date.now(); if (now - last > 120 || done === total) { last = now; send('job', { name, label, done, total, note: note || '' }); } };
+  prog(0, 0);
+  try { return await fn(prog, () => j.cancelled); } finally {
+    delete jobs[name]; send('job', { name, end: true, cancelled: j.cancelled });
+    if (!Object.keys(jobs).length && blocker) { powerSaveBlocker.stop(blocker); blocker = null; }
+  }
+}
+const busy = (...n) => { const b = n.find((x) => jobs[x]); if (b) throw new Error('Esperá a que termine el trabajo en curso, o cancelalo'); };
+
+const SKIP_DIR = /^(?:\$recycle\.bin|system volume information|_serato_|ordenamix respaldo|node_modules|windows|program files.*|\..*)$/i;
+const lower = (p) => path.resolve(p).toLowerCase();
+const inside = (child, parent) => { const r = path.relative(lower(parent), lower(child)); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+async function walk(dir, out, stop) {
+  let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    if (stop()) return;
+    const p = path.join(dir, e.name);
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) { if (!SKIP_DIR.test(e.name) && !(S().dest && lower(p) === lower(S().dest) && !S().folders.some((f) => lower(f) === lower(p)))) await walk(p, out, stop); } else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase()) && !e.name.startsWith('.')) out.push(p);
+  }
+}
+const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
+  const files = []; const reached = [];
+  for (const f of S().folders) { if (fs.existsSync(f)) reached.push(f); await walk(f, files, stop); prog(0, 0, `${files.length} archivos encontrados`); }
+  if (stop()) return { added: 0, total: Object.keys(T()).length };
+  const uniq = [...new Map(files.map((f) => [f.toLowerCase(), f])).values()];
+  const byPath = new Map(Object.values(T()).map((t) => [t.path.toLowerCase(), t]));
+  const seen = new Set(); const todo = [];
+  for (const p of uniq) {
+    let st; try { st = await fsp.stat(p); } catch { continue; }
+    const k = p.toLowerCase(); seen.add(k);
+    const t = byPath.get(k);
+    if (t && t.size === st.size && Math.abs(t.mtime - st.mtimeMs) < 2000) { if (t.missing) { delete t.missing; touch(t); } continue; }
+    todo.push({ p, st, t });
+  }
+  let added = 0;
+  for (let i = 0; i < todo.length && !stop(); i += 12) {
+    const part = todo.slice(i, i + 12);
+    const tags = await call('readTags', part.map((x) => x.p));
+    part.forEach(({ p, st, t }, j) => {
+      const x = tags[j]; const sameAudio = t && t.dur && Math.abs(t.dur - x.dur) < 0.5;
+      const n = t || { id: newId(), added: Date.now() };
+      Object.assign(n, { path: p, name: path.basename(p), ext: path.extname(p).toLowerCase(), size: st.size, mtime: st.mtimeMs, tag: x.tag, dur: x.dur, bitrate: x.bitrate, lossless: x.lossless, cues: x.cues });
+      delete n.missing; if (t && !sameAudio) delete n.an;
+      if (!t) added++;
+      T()[n.id] = n; touch(n);
+    });
+    prog(Math.min(i + 12, todo.length), todo.length, path.basename(part[0].p));
+  }
+  if (!stop()) for (const t of Object.values(T())) if (!seen.has(t.path.toLowerCase()) && !t.missing && (!reached.some((f) => inside(t.path, f)) || !fs.existsSync(t.path))) { t.missing = true; touch(t); }
+  applyCharts();
+  return { added, total: Object.keys(T()).length };
+});
+
+/* ---------- Análisis de audio ---------- */
+let hostReady = null; const hostWait = new Map();
+function startHost() {
+  hostReady = new Promise((ok) => {
+    host = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'analysis', 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+    const h = host;
+    ipcMain.removeAllListeners('host:ready'); ipcMain.removeAllListeners('host:done');
+    ipcMain.on('host:ready', (e) => { if (e.sender === h.webContents) ok(); });
+    ipcMain.on('host:done', (e, id, v, err) => { if (e.sender !== h.webContents) return; const w = hostWait.get(id); if (w) { hostWait.delete(id); w(err ? { error: String(err).slice(0, 200) } : v); } });
+    h.webContents.on('render-process-gone', () => { for (const w of hostWait.values()) w({ error: 'El archivo hizo fallar el analizador' }); hostWait.clear(); host = null; if (!h.isDestroyed()) h.destroy(); });
+    h.loadURL('app://analysis/host.html');
+  });
+  return hostReady;
+}
+async function analyzeOne(t) {
+  if (t.ext === '.wma') return { error: 'Los WMA no se pueden analizar' };
+  if (t.dur > 1500) return { error: 'Dura más de 25 minutos (parece un set)' };
+  if (t.size > 400e6) return { error: 'Archivo demasiado grande' };
+  if (!host || host.isDestroyed()) startHost();
+  await hostReady;
+  return new Promise((ok) => {
+    const to = setTimeout(() => { hostWait.delete(t.id); ok({ error: 'Tardó demasiado' }); if (host && !host.isDestroyed()) { host.destroy(); host = null; } }, 90000);
+    hostWait.set(t.id, (v) => { clearTimeout(to); ok(v); });
+    host.webContents.send('host:job', { id: t.id, ext: t.ext });
+  });
+}
+const NUM = (x, a, b) => (Number.isFinite(x) ? Math.min(b, Math.max(a, x)) : 0);
+const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', async (prog, stop) => {
+  const list = items(ids).map((x) => x.t).filter((t) => force || !t.an);
+  let done = 0; let next = 0;
+  const run = async () => {
+    while (next < list.length && !stop()) {
+      const t = list[next++];
+      const v = await analyzeOne(t);
+      t.an = v.error ? { error: v.error } : { bpm: NUM(v.bpm, 0, 300), bpmConfidence: NUM(v.bpmConfidence, 0, 1), key: String(v.key || '').slice(0, 4), camelot: String(v.camelot || '').slice(0, 4), energyScore: NUM(v.energyScore, 0, 100), energy: Math.round(NUM(v.energy, 1, 6)), loudness: NUM(v.loudness, -120, 20), fp: String(v.fp || '').slice(0, 6000) };
+      if (!t.dur && v.dur) t.dur = Math.round(v.dur * 10) / 10;
+      touch(t); prog(++done, list.length, t.name);
+    }
+  };
+  await Promise.all([run(), run()]);
+  if (host && !host.isDestroyed()) { host.destroy(); host = null; }
+  return { done };
+});
+
+/* ---------- Servicios de música ---------- */
+const lookup = (ids, force) => job('online', 'Buscando año y género en los servicios', async (prog, stop) => {
+  const old = Date.now() - 30 * 864e5;
+  const list = items(ids).filter(({ t }) => force || !t.on || (!t.on.ok && (t.on.at || 0) < old) || (t.on.partial && (t.on.at || 0) < Date.now() - 6 * 36e5));
+  let done = 0; let next = 0; let bad = 0; let found = 0; let failed = 0;
+  const run = async () => {
+    while (next < list.length && !stop() && bad < 8) {
+      const { t, r } = list[next++];
+      try { t.on = await online.lookup({ ...r, dur: t.dur }, { precise: S().precise }); bad = 0; if (t.on.ok) found++; touch(t); } catch { bad++; failed++; }
+      prog(++done, list.length, r.artist ? `${r.artist} - ${r.title}` : t.name);
+    }
+  };
+  await Promise.all([run(), run(), run(), run()]);
+  return { found, failed, total: list.length, offline: bad >= 8 };
+});
+
+function chartKeys() {
+  const m = new Map();
+  for (const [name, c] of Object.entries(lib.data.charts)) for (const x of c.rows) { const r = resolve({ name: '', tag: { artist: x.artist, title: x.title } }, S()); if (r.key) (m.get(r.key) || m.set(r.key, []).get(r.key)).push({ name, pos: x.pos }); }
+  return m;
+}
+function applyCharts() {
+  const m = chartKeys();
+  for (const t of Object.values(T())) {
+    const r = resolve(t, S());
+    const k = r.version === 'Extended' ? `${norm(r.main)}|${norm(r.core)}|` : r.key;
+    const c = m.get(k) || []; if (JSON.stringify(c) !== JSON.stringify(t.charts || [])) { t.charts = c; touch(t); }
+  }
+}
+async function chart(kind, arg) {
+  const rows = (await online.chart(kind, arg)).slice(0, 200);
+  const name = kind === 'apple' ? `Apple Music ${String(arg).toUpperCase()}` : `Deezer ${Number(arg) || 0}`;
+  lib.data.charts[name] = { at: Date.now(), rows }; lib.save(); applyCharts();
+  const own = new Map(); for (const { t, r } of items()) { const k = r.version === 'Extended' ? `${norm(r.main)}|${norm(r.core)}|` : r.key; if (k && !own.has(k)) own.set(k, t.id); }
+  return { name, at: Date.now(), rows: rows.map((x) => ({ ...x, have: own.get(resolve({ name: '', tag: { artist: x.artist, title: x.title } }, S()).key) || '' })) };
+}
+
+/* ---------- Organizar ---------- */
+const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+function cleanOptions(o) {
+  const lv = Object.keys(org.LEVELS);
+  return { mode: ['copy', 'move', 'lists'].includes(o.mode) ? o.mode : 'copy', levels: (Array.isArray(o.levels) ? o.levels : []).filter((l, i, a) => lv.includes(l) && a.indexOf(l) === i).slice(0, 5),
+    newApart: !!o.newApart, classicApart: !!o.classicApart, dupMode: ['best', 'all', 'off'].includes(o.dupMode) ? o.dupMode : 'best', rename: !!o.rename, lists: !!o.lists,
+    write: { energy: !!(o.write && o.write.energy), genre: !!(o.write && o.write.genre), year: !!(o.write && o.write.year), bpm: !!(o.write && o.write.bpm), names: !!(o.write && o.write.names) } };
+}
+async function makePlan(opt, ids) {
+  busy('scan', 'apply', 'undo');
+  const o = cleanOptions(opt); S().organize = structuredClone(o); cfg.save();
+  o.custom = S().custom; o.dest = S().dest;
+  if (o.mode !== 'lists') {
+    if (!o.dest) throw new Error('Elegí primero la carpeta de destino');
+    if (o.mode === 'copy' && S().folders.some((f) => lower(f) === lower(o.dest))) throw new Error('Para copiar, el destino tiene que ser una carpeta distinta de la que contiene tu música');
+    const win_ = process.env.SystemRoot; if (win_ && inside(o.dest, win_)) throw new Error('No se puede organizar música dentro de la carpeta de Windows');
+  }
+  const list = items(ids);
+  if (!list.length) throw new Error('Todavía no hay canciones para organizar');
+  if (o.dupMode !== 'off') dupGroups = await findDups();
+  o.exists = (p) => fs.existsSync(p);
+  const pl = org.buildPlan(list, o, dupGroups);
+  if (o.mode === 'lists') pl.ops.forEach((x) => { x.same = true; });
+  let free = null; if (o.mode !== 'lists') { let d = o.dest; while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d); try { const s = await fsp.statfs(d); free = s.bavail * s.bsize; } catch { /* sin dato */ } }
+  plan = { id: newId(), pl, o };
+  const byId = T();
+  return { id: plan.id, tree: org.summarize(pl), total: pl.ops.length, changes: pl.ops.filter((x) => !x.same).length, already: pl.ops.filter((x) => x.already).length, tagged: pl.ops.filter((x) => Object.keys(x.patch).length).length, dups: pl.dups,
+    bytes: pl.bytes, free, mode: o.mode, dest: o.dest, noGenre: list.filter((x) => !x.r.genre).length, noYear: list.filter((x) => !x.r.year).length, noEnergy: list.filter((x) => !x.r.energy).length,
+    sample: pl.ops.slice(0, 4000).map((x) => ({ id: x.id, folders: x.folders, file: path.basename(x.to), from: byId[x.id].name })) };
+}
+const running = (re) => new Promise((ok) => { if (process.platform !== 'win32' || !re) return ok(false); execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tasklist.exe'), ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 4e6 }, (e, out) => ok(!e && out.split('\n').some((l) => re.test(l.replace(/^"/, ''))))); });
+async function djClosed() { const a = dj.APPS[S().djApp]; if (await running(a.proc)) throw new Error(`Cerrá ${a.name} antes de seguir: si está abierto puede pisar los cambios`); }
+
+function exportNow(lists) {
+  const byPath = new Map(); for (const { t, r } of items()) { const x = { ...r, album: t.tag.album, comment: t.tag.comment, grouping: t.tag.grouping, size: t.size, dur: t.dur, bitrate: t.bitrate }; byPath.set(t.path, x); if (t.copyTo) byPath.set(t.copyTo, x); }
+  const outDir = path.join(S().dest && fs.existsSync(S().dest) ? S().dest : path.join(app.getPath('documents'), 'OrdenaMix'), `_Listas para ${dj.APPS[S().djApp].name}`);
+  return dj.exportLists(S().djApp, lists, { info: (p) => byPath.get(p), outDir: TEST ? path.join(TEST, 'listas') : outDir, musicDir: TEST ? path.join(TEST, 'Music') : app.getPath('music'), seratoDir: S().seratoDir, version: pkg.version });
+}
+async function apply(id) {
+  busy('scan', 'analyze', 'online', 'undo');
+  if (!plan || plan.id !== id) throw new Error('La vista previa quedó vieja: volvé a generarla');
+  const { pl, o } = plan;
+  if (o.lists || o.mode === 'move' || Object.values(o.write).some(Boolean)) await djClosed();
+  plan = null;
+  const jid = new Date().toISOString().replace(/[:.]/g, '-'); const jf = path.join(D(), 'historial', jid + '.jsonl');
+  await fsp.mkdir(path.dirname(jf), { recursive: true });
+  return job('apply', o.mode === 'move' ? 'Moviendo canciones' : o.mode === 'copy' ? 'Copiando canciones' : 'Preparando listas', async (prog, stop) => {
+    const res = await org.execute(pl, o, { journal: jf, writeTags: (p, patch) => call('writeTags', { path: p, patch }), peekTags: (p, keys) => call('peekTags', { path: p, keys }), onProgress: (a, b, p) => prog(a, b, path.basename(p)), cancelled: stop });
+    for (const x of res.results) {
+      const t = T()[x.id]; if (!t) continue;
+      if (x.moved) { t.path = x.path; t.name = path.basename(x.path); }
+      if (x.copied) t.copyTo = x.path;
+      if (x.moved || (x.tagged && !x.copied)) await refresh(t);
+      touch(t);
+    }
+    if (o.mode === 'move' && res.results.some((x) => x.moved) && !S().folders.some((f) => inside(o.dest, f))) { S().folders.push(o.dest); cfg.save(); }
+    let lists = null;
+    if (o.lists && !res.cancelled) {
+      const ok = new Map(res.results.map((x) => [x.id, x.path])); const by = new Map();
+      for (const op of pl.ops) { if (op.dup || !ok.has(op.id)) continue; const k = op.folders.join('\u0001'); (by.get(k) || by.set(k, { folders: op.folders, paths: [] }).get(k)).paths.push(ok.get(op.id)); }
+      try { lists = exportNow([...by.values()]); lists.files = undefined; } catch (e) { res.errors.push({ path: dj.APPS[S().djApp].name, error: 'No se pudieron crear las listas: ' + e.message }); }
+    }
+    lib.flush(); send('settings', pub());
+    return { done: res.done, skipped: res.skipped, errors: res.errors.slice(0, 200), nErrors: res.errors.length, cancelled: res.cancelled, lists, mode: o.mode, dest: o.dest, journal: jid };
+  });
+}
+async function refresh(t) {
+  try { const [x] = await call('readTags', [t.path]); const st = await fsp.stat(t.path); Object.assign(t, { tag: x.tag, cues: x.cues, size: st.size, mtime: st.mtimeMs }); delete t.missing; } catch { /* se corrige en el próximo escaneo */ }
+}
+const JID = /^\d{4}-\d\d-\d\dT[\d-]+Z$/;
+function history() {
+  const d = path.join(D(), 'historial'); if (!fs.existsSync(d)) return [];
+  const all = fs.readdirSync(d).filter((f) => f.endsWith('.jsonl')).sort().reverse().slice(0, 100).map((f) => {
+    const l = org.readJournal(path.join(d, f)); const s = l[0] || {}; const e = l.find((x) => x.k === 'end') || {};
+    return { id: f.slice(0, -6), at: s.at, mode: s.mode, dest: s.dest, moved: l.filter((x) => x.k === 'move').length, copied: l.filter((x) => x.k === 'copy').length, tagged: l.filter((x) => x.k === 'tags').length, errors: e.errors || 0, incomplete: !e.at, undone: l.some((x) => x.k === 'undone'), partial: (l.filter((x) => x.k === 'undone').pop() || {}).partial === true };
+  });
+  // Se deshace siempre de la más nueva a la más vieja: si no, se podrían mezclar archivos de distintas organizaciones.
+  const top = all.find((x) => !x.undone && (x.moved || x.copied || x.tagged)); const firstUndone = all.findIndex((x) => x.partial);
+  all.forEach((x, i) => { x.canUndo = x === top || (x.partial && i === firstUndone); });
+  return all;
+}
+async function undo(id) {
+  busy('scan', 'analyze', 'online', 'apply'); if (!JID.test(id)) throw new Error('Historial inválido');
+  const f = path.join(D(), 'historial', id + '.jsonl'); const h = history().find((x) => x.id === id); if (!h || !h.canUndo) throw new Error('Primero hay que deshacer las organizaciones más nuevas');
+  await djClosed();
+  return job('undo', 'Deshaciendo', async (prog) => {
+    const res = await org.undo(f, { writeTags: (p, patch) => call('writeTags', { path: p, patch }), trash: (p) => shell.trashItem(p), onProgress: (a, b) => prog(a, b) });
+    fs.appendFileSync(f, JSON.stringify({ k: 'undone', at: Date.now(), partial: res.errors.length > 0 }) + '\n');
+    const by = new Map(Object.values(T()).map((t) => [t.path, t]));
+    for (const m of res.moved) { const t = T()[m.id]; if (t) { t.path = m.path; t.name = path.basename(m.path); await refresh(t); touch(t); } }
+    for (const p of res.retagged) { const t = by.get(p); if (t) { await refresh(t); touch(t); } }
+    for (const t of Object.values(T())) if (t.copyTo && !fs.existsSync(t.copyTo)) delete t.copyTo;
+    lib.flush();
+    return { restored: res.restored, kept: res.kept.length, errors: res.errors.slice(0, 100) };
+  });
+}
+
+/* ---------- Repetidas ---------- */
+let dupSig = '';
+async function findDups() {
+  const list = items().map(({ t, r }) => ({ t: { id: t.id, path: t.path, name: t.name, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues, tag: t.tag, an: t.an && { fp: t.an.fp, bpm: t.an.bpm } }, r: { key: r.key, artist: r.artist, title: r.title } }));
+  // Si nada cambió desde la última búsqueda se reutiliza el resultado (en bibliotecas grandes tarda).
+  const sig = crypto.createHash('sha1'); for (const { t, r } of list) sig.update(`${t.id}|${t.path}|${t.size}|${t.dur}|${t.cues}|${r.key}|${t.an ? t.an.bpm + (t.an.fp || '').slice(0, 24) : ''}\n`); sig.update(String(lib.data.ignored.length));
+  const now = sig.digest('hex'); if (now === dupSig) return dupGroups;
+  dupGroups = await job('dups', 'Buscando repetidas', (prog) => call('duplicates', { items: list, ignored: lib.data.ignored }, (p) => prog(Math.round(p * 100), 100)));
+  dupSig = now;
+  for (const g of dupGroups) { const b = lib.data.best[g.id]; if (b && g.ids.includes(b)) g.best = b; }
+  return dupGroups;
+}
+async function trash(ids) {
+  busy('scan', 'apply', 'undo');
+  const list = ids.map((i) => T()[i]).filter(Boolean); if (!list.length) return { n: 0 };
+  // Nunca se permite mandar a la papelera todas las copias de una canción.
+  // Se comprueba en el disco, no en la lista: la copia que queda tiene que existir y ser otro archivo.
+  const inode = (t) => { try { const s = fs.statSync(t.path, { bigint: true }); return s.isFile() && s.size > 0n ? `${s.dev}:${s.ino}` : ''; } catch { return ''; } };
+  const grouped = new Set();
+  for (const g of dupGroups) {
+    const out = g.ids.filter((i) => ids.includes(i) && T()[i]); if (!out.length) continue; out.forEach((i) => grouped.add(i));
+    const dying = new Set(out.map((i) => inode(T()[i])).filter(Boolean));
+    if (!g.ids.some((i) => !ids.includes(i) && T()[i] && inode(T()[i]) && !dying.has(inode(T()[i])))) throw new Error(`No se encontró en el disco otra copia de «${g.artist} - ${g.title}». No se borró nada.`);
+  }
+  if (list.some((t) => !grouped.has(t.id))) throw new Error('Volvé a buscar las repetidas antes de borrar');
+  const { response } = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Mandar a la papelera'], defaultId: 0, cancelId: 0, title: 'OrdenaMix', message: `¿Mandar ${list.length} ${list.length === 1 ? 'archivo' : 'archivos'} a la papelera?`, detail: 'Los podés recuperar desde la Papelera de reciclaje. En pendrives y algunos discos externos Windows no tiene papelera; en ese caso no se borra nada.', noLink: true });
+  if (response !== 1) return { n: 0, cancelled: true };
+  let n = 0; const errors = []; const gone = [];
+  for (const t of list) { try { await shell.trashItem(t.path); delete T()[t.id]; gone.push(t.id); n++; } catch { errors.push(t.name); } }
+  dupGroups = dupGroups.map((g) => ({ ...g, ids: g.ids.filter((i) => T()[i]) })).filter((g) => g.ids.length > 1);
+  for (const g of dupGroups) if (!g.ids.includes(g.best)) g.best = g.ids[0];
+  lib.save(); send('gone', gone);
+  return { n, errors, groups: dupGroups };
+}
+
+/* ---------- Ajustes ---------- */
+const pub = () => ({ ...S(), keys: { lastfm: !!secrets.lastfm, spotifyId: !!secrets.spotifyId, spotifySecret: !!secrets.spotifySecret } });
+const str = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, n);
+const int = (v, a, b) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n ? Math.min(b, Math.max(a, n)) : 0; };
+function setSettings(p) {
+  const s = S();
+  if ('newYears' in p) s.newYears = int(p.newYears, 1, 10) || 2;
+  if ('classicAge' in p) s.classicAge = int(p.classicAge, 5, 60) || 20;
+  if ('slowMax' in p) s.slowMax = int(p.slowMax, 60, 130) || 95;
+  if ('fastMin' in p) s.fastMin = Math.max(s.slowMax + 1, int(p.fastMin, 80, 200) || 120);
+  for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates']) if (k in p) s[k] = !!p[k];
+  if ('country' in p && /^[a-z]{2}$/.test(p.country)) s.country = p.country;
+  if ('djApp' in p && own(dj.APPS, p.djApp)) s.djApp = p.djApp;
+  if (Array.isArray(p.custom)) {
+    s.custom = p.custom.slice(0, 200).map((c) => ({ id: /^[a-z0-9]{4,32}$/.test(c.id) ? c.id : newId(), name: str(c.name, 80), genres: (Array.isArray(c.genres) ? c.genres : []).slice(0, 30).map((g) => str(g, 60)), yearFrom: int(c.yearFrom, 1900, 2100), yearTo: int(c.yearTo, 1900, 2100), energyFrom: int(c.energyFrom, 1, 6), energyTo: int(c.energyTo, 1, 6), bpmFrom: int(c.bpmFrom, 40, 250), bpmTo: int(c.bpmTo, 40, 250), artist: str(c.artist, 80), version: str(c.version, 20), charts: !!c.charts })).filter((c) => c.name);
+  }
+  cfg.save(200); applyCharts();
+  send('tracks', Object.values(T()).map(light)); return pub();
+}
+const secretFile = () => path.join(D(), 'claves.bin');
+async function loadSecrets() { try { if (fs.existsSync(secretFile()) && await safeStorage.isAsyncEncryptionAvailable()) secrets = JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(secretFile()))).result); } catch { secrets = {}; } }
+async function setKeys(k) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('Windows no permite guardar la clave cifrada en esta PC');
+  for (const n of ['lastfm', 'spotifyId', 'spotifySecret']) if (n in k) { const v = str(k[n], 80); if (v && !/^[A-Za-z0-9]{16,64}$/.test(v)) throw new Error('Esa clave no tiene el formato esperado'); secrets[n] = v; }
+  fs.writeFileSync(secretFile(), await safeStorage.encryptStringAsync(JSON.stringify(secrets))); online.spToken = null; return pub();
+}
+function edit(ids, m) {
+  const p = {};
+  if ('genre' in m) { p.genre = str(m.genre, 60); p.sub = str(m.sub, 60); }
+  if ('year' in m) p.year = int(m.year, 1900, new Date().getFullYear() + 1);
+  if ('energy' in m) p.energy = int(m.energy, 1, 6);
+  if ('bpm' in m) p.bpm = NUM(Number(m.bpm), 0, 300);
+  if ('artist' in m) p.artist = str(m.artist, 200);
+  if ('title' in m) p.title = str(m.title, 200);
+  if ('folder' in m) p.folder = S().custom.some((c) => c.id === m.folder) ? m.folder : '';
+  for (const id of ids) { const t = T()[id]; if (t) { t.man = { ...(t.man || {}), ...p }; for (const k of Object.keys(t.man)) if (!t.man[k]) delete t.man[k]; touch(t); } }
+}
+const newer = (a, b) => { const A = a.split('.').map(Number); const B = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((A[i] || 0) !== (B[i] || 0)) return (A[i] || 0) > (B[i] || 0); return false; };
+async function checkUpdate() {
+  const slug = pkg.repoSlug; if (!/^[\w.-]+\/[\w.-]+$/.test(slug || '')) return { none: true };
+  const d = await online.json(`https://api.github.com/repos/${slug}/releases/latest`);
+  const v = String(d.tag_name || '').replace(/^v/, '');
+  return /^\d+\.\d+\.\d+$/.test(v) && newer(v, pkg.version) ? { version: v, url: `https://github.com/${slug}/releases/latest` } : { latest: true };
+}
+const EXT_OK = /^https:\/\/(?:www\.deezer\.com|music\.apple\.com|github\.com|www\.last\.fm|developer\.spotify\.com)\//;
+
+/* ---------- Puerta entre la ventana y el sistema ---------- */
+const isIds = (x) => x === null || x === undefined || (Array.isArray(x) && x.length <= 200000 && x.every((i) => typeof i === 'string' && /^[0-9a-f]{16}$/.test(i)));
+const api = {
+  state: () => ({ settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
+  addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
+  removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); delete T()[t.id]; } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
+  pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
+  pickSerato: async () => { const r = await dialog.showOpenDialog(win, { title: 'Elegí tu carpeta _Serato_', properties: ['openDirectory'] }); const f = r.filePaths && r.filePaths[0]; if (f) { if (!/^_serato_$/i.test(path.basename(f))) throw new Error('La carpeta tiene que llamarse _Serato_'); S().seratoDir = f; cfg.save(200); } return pub(); },
+  scan: () => { busy('apply', 'undo'); return scan(); },
+  analyze: (ids, force) => { busy('apply', 'undo'); return analyze(ids, !!force); },
+  online: (ids, force) => { busy('apply', 'undo'); return lookup(ids, !!force); },
+  cancel: (n) => { if (own(jobs, n)) jobs[n].cancelled = true; },
+  dups: () => { busy('apply', 'undo', 'scan'); return findDups(); },
+  bestDup: (gid, id) => { const g = dupGroups.find((x) => x.id === gid); if (g && g.ids.includes(id)) { g.best = id; lib.data.best[gid] = id; lib.save(); } },
+  notDup: (ids) => { for (const a of ids) for (const b of ids) if (a < b) lib.data.ignored.push(`${a}~${b}`); lib.data.ignored = [...new Set(lib.data.ignored)]; dupGroups = dupGroups.filter((g) => !(g.ids.length === ids.length && g.ids.every((i) => ids.includes(i)))); lib.save(); return dupGroups; },
+  trash: (ids) => trash(ids || []),
+  plan: (o, ids) => makePlan(o || {}, ids || null), apply: (id) => apply(id), history, undo: (id) => undo(String(id)),
+  edit: (ids, m) => edit(ids || [], m || {}),
+  chart: (k, a) => chart(k === 'apple' ? 'apple' : 'deezer', String(a)),
+  chartList: async (name) => { await djClosed(); const c = own(lib.data.charts, name) && lib.data.charts[name]; if (!c) throw new Error('Actualizá el ranking primero'); const l = items().filter(({ t }) => (t.charts || []).some((x) => x.name === name)).sort((a, b) => a.t.charts.find((x) => x.name === name).pos - b.t.charts.find((x) => x.name === name).pos); if (!l.length) throw new Error('No tenés ninguna de esas canciones'); return exportOnlyChart(name, l.map((x) => x.t.path)); },
+  saveMissing: async (name, rows) => { const f = TEST ? { filePath: path.join(TEST, 'faltan.txt') } : await dialog.showSaveDialog(win, { defaultPath: 'Canciones que me faltan.txt', filters: [{ name: 'Texto', extensions: ['txt'] }] }); if (!f.filePath) return false; await fsp.writeFile(f.filePath, '\ufeff' + (Array.isArray(rows) ? rows : []).slice(0, 500).map((r) => str(r, 300)).join('\r\n'), 'utf8'); return true; },
+  settings: (p) => { busy('apply', 'undo'); return setSettings(p || {}); }, keys: (k) => setKeys(k || {}),
+  show: (id) => { const t = own(T(), id) && T()[id]; if (t) shell.showItemInFolder(t.path); },
+  openDest: () => { if (S().dest && fs.existsSync(S().dest)) return shell.openPath(S().dest); return ''; },
+  link: (u) => { if (typeof u === 'string' && EXT_OK.test(u)) return shell.openExternal(u); return null; },
+  update: () => checkUpdate(),
+};
+function exportOnlyChart(name, paths) {
+  // Se agrega sin borrar lo demás: una lista aparte con el nombre del ranking.
+  const a = dj.APPS[S().djApp];
+  if (a.kind === 'serato') {
+    const { crateBytes, seratoPath, seratoDirs } = dj; const dirOf = seratoDirs(TEST ? path.join(TEST, 'Music') : app.getPath('music'), S().seratoDir); const by = new Map();
+    for (const p of paths) { const d = /^[a-z]:/i.test(p) ? p[0].toUpperCase() : ''; (by.get(d) || by.set(d, []).get(d)).push(seratoPath(p)); }
+    for (const [d, ps] of by) { const dir = path.join(dirOf(d), 'Subcrates'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, `Ranking ${name}.crate`), crateBytes(ps)); }
+    return { app: a.name, how: a.how, n: paths.length };
+  }
+  const outDir = path.join(TEST || app.getPath('documents'), 'OrdenaMix', 'Rankings');
+  const info = new Map(items().map(({ t, r }) => [t.path, { ...r, dur: t.dur }]));
+  dj.writeM3u([{ folders: [`Ranking ${name}`], paths }], (p) => info.get(p), outDir, {});
+  return { app: a.name, how: `La lista quedó en ${outDir}. Importala desde ${a.name}.`, n: paths.length };
+}
+ipcMain.handle('api', async (e, name, ...args) => {
+  // Solo la ventana principal, con la página propia, puede pedir cosas.
+  if (!win || e.sender !== win.webContents || !e.senderFrame || !e.senderFrame.url.startsWith('app://ui/')) return { error: 'No permitido' };
+  if (!Object.hasOwn(api, name)) return { error: 'Función desconocida' };
+  if (['analyze', 'online', 'trash', 'edit', 'notDup'].includes(name) && !isIds(args[0])) return { error: 'Datos inválidos' };
+  if (name === 'plan' && !isIds(args[1])) return { error: 'Datos inválidos' };
+  try { return { ok: await api[name](...args) }; } catch (err) { return { error: String((err && err.message) || err) }; }
+});
+
+/* ---------- Ventana ---------- */
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const AUDIO = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg' };
+function serve(ses) {
+  ses.protocol.handle('app', async (req) => {
+    const u = new URL(req.url); const base = { ui: path.join(__dirname, 'ui'), analysis: path.join(__dirname, 'analysis') }[u.hostname];
+    if (!base) return new Response('', { status: 404 });
+    const f = path.normalize(path.join(base, decodeURIComponent(u.pathname)));
+    if (!f.startsWith(base + path.sep) || !MIME[path.extname(f)]) return new Response('', { status: 404 });
+    try { return new Response(await fsp.readFile(f), { headers: { 'Content-Type': MIME[path.extname(f)], 'X-Content-Type-Options': 'nosniff' } }); } catch { return new Response('', { status: 404 }); }
+  });
+  ses.protocol.handle('media', async (req) => {
+    // Solo canciones de la biblioteca, por identificador: la ventana nunca ve ni pide rutas.
+    const id = new URL(req.url).pathname.slice(1); const t = own(T(), id) && T()[id]; if (!t) return new Response('', { status: 404 });
+    let st; try { st = await fsp.stat(t.path); } catch { return new Response('', { status: 404 }); }
+    const h = { 'Content-Type': AUDIO[t.ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+    let a = 0; let b = st.size - 1; let status = 200;
+    if (m && (m[1] || m[2])) { if (m[1]) { a = +m[1]; if (m[2]) b = Math.min(b, +m[2]); } else a = Math.max(0, st.size - +m[2]); if (a > b) return new Response('', { status: 416, headers: { 'Content-Range': `bytes */${st.size}` } }); status = 206; h['Content-Range'] = `bytes ${a}-${b}/${st.size}`; }
+    h['Content-Length'] = String(b - a + 1);
+    return new Response(Readable.toWeb(fs.createReadStream(t.path, { start: a, end: b })), { status, headers: h });
+  });
+}
+app.on('web-contents-created', (_e, c) => {
+  c.setWindowOpenHandler(() => ({ action: 'deny' }));
+  c.on('will-navigate', (ev) => ev.preventDefault());
+  c.on('will-attach-webview', (ev) => ev.preventDefault());
+});
+app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  // La ventana no tiene salida a internet: las consultas las hace solo el proceso principal, a una lista fija de sitios.
+  session.defaultSession.webRequest.onBeforeRequest((d, cb) => cb({ cancel: !/^(?:app|media|devtools|blob|data):/.test(d.url) }));
+  for (const ss of [session.defaultSession, session.fromPartition('servicios')]) { ss.setSpellCheckerLanguages([]); ss.setSpellCheckerEnabled(false); }
+  serve(session.defaultSession);
+  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
+  lib = new Store(path.join(D(), 'biblioteca.json'), { tracks: {}, charts: {}, ignored: [], best: {} });
+  await loadSecrets(); startEngine();
+  const netSession = session.fromPartition('servicios');
+  online = new Online({ fetch: (u, o) => netSession.fetch(u, o), userAgent: `OrdenaMix/${pkg.version} (${pkg.repoSlug ? 'https://github.com/' + pkg.repoSlug : 'app de escritorio para DJs'})`, keys: () => secrets, country: () => S().country });
+  if (TEST && global.__mockFetch) online.fetch = global.__mockFetch;
+  Menu.setApplicationMenu(null);
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: '#13232d', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
+  win.once('ready-to-show', () => win.show());
+  win.on('close', (e) => {
+    if (jobs.apply || jobs.undo) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }
+  });
+  win.on('closed', () => { win = null; app.quit(); });
+  win.loadURL('app://ui/index.html');
+});
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('will-quit', () => { try { cfg && cfg.flush(); lib && lib.flush(); } catch { /* nada */ } });
+app.on('window-all-closed', () => app.quit());

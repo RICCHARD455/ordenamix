@@ -1,0 +1,95 @@
+# OrdenaMix
+
+App gratuita para Windows que ordena la música de un DJ: arma carpetas por género, subgénero, año e intensidad, aparta las repetidas y deja las listas listas para tu programa de DJ.
+
+![Biblioteca](docs/biblioteca.png)
+
+## Qué hace
+
+- **Mide cada canción en tu PC**: BPM, tono (Camelot) e intensidad de 1 (Chill) a 6 (Explosiva).
+- **Busca el año de estreno, el género y el subgénero** en Deezer, Apple Music y MusicBrainz. Con tu propia clave también usa Last.fm y Spotify.
+- **Arma las carpetas como vos quieras**: género, subgénero, año, década, época, intensidad, velocidad, artista o versión, en el orden que elijas. También podés crear carpetas propias con reglas o llenarlas a mano.
+- **Separa la música nueva y los clásicos**. Vos decidís cuántos años cuentan como nuevo o clásico.
+- **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
+- **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
+- **Muestra los rankings** por país o género, cuáles ya tenés y cuáles te faltan.
+
+| Programa | Cómo recibe las listas |
+|---|---|
+| Serato DJ | Cajas y subcajas (`.crate`) |
+| rekordbox, Engine DJ | Archivo XML para importar |
+| VirtualDJ, Traktor | Listas `.m3u` en carpetas |
+| Mixxx, djay Pro, otros | Listas `.m3u8` |
+
+La app nunca modifica la base de datos del programa de DJ.
+
+## Instalar
+
+1. Entrá a **Releases**, en esta página, y bajá `OrdenaMix-Instalador` (se instala) o `OrdenaMix-Portable` (se abre directo).
+2. La app todavía no tiene firma digital paga, así que Windows puede mostrar «Windows protegió su PC». Comprobá la descarga como se explica abajo y después tocá **Más información > Ejecutar de todas formas**.
+
+### Comprobar que el archivo es el original
+
+En PowerShell, dentro de la carpeta de descargas:
+
+```powershell
+Get-FileHash .\OrdenaMix-Instalador-1.0.0.exe
+```
+
+El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
+
+```powershell
+gh attestation verify .\OrdenaMix-Instalador-1.0.0.exe --repo USUARIO/REPOSITORIO
+```
+
+## Cómo cuida tu música
+
+- Antes de hacer nada muestra una vista previa de las carpetas.
+- La opción de entrada es **copiar**: los originales no se tocan.
+- Después de escribir datos en una canción comprueba que el audio sea idéntico; si no, descarta el cambio.
+- Cada cambio queda anotado y se puede deshacer desde **Historial**.
+- Nunca pisa un archivo que ya existe, y nunca borra definitivamente: usa la Papelera.
+- No deja mandar a la papelera todas las copias de una canción.
+
+Igual que con cualquier programa que mueve archivos, hacé una copia de seguridad antes del primer uso.
+
+## Límites
+
+- El BPM y la intensidad son una estimación. En algunos temas el BPM puede salir a la mitad o al doble; se corrige con ÷2 y ×2.
+- La búsqueda del año original tarda alrededor de un segundo por canción, porque MusicBrainz pone ese límite.
+- Los archivos WMA y los de más de 25 minutos se ordenan, pero no se miden. A los WMA y a los M4A fragmentados tampoco se les escriben datos, para no dañarlos.
+- Se deshace desde la organización más nueva hacia la más vieja. Si corregiste el año y la canción tenía la fecha completa, al deshacer vuelve solo el año.
+- Es una versión nueva: todavía hay que probarla con más bibliotecas reales. Si algo falla, abrí un *issue*.
+- Los datos de género y año dependen de lo que publica cada servicio.
+
+## Para programadores
+
+Hace falta Node 22 o superior.
+
+```bash
+npm ci
+npm start      # abre la app
+npm test       # pruebas
+npm run dist   # arma los .exe (en Windows)
+```
+
+| Carpeta | Contenido |
+|---|---|
+| `src/core` | Nombres, géneros, etiquetas, repetidas, organizador, servicios y listas |
+| `src/analysis` | BPM, tono, intensidad y huella de audio |
+| `src/ui` | Pantallas |
+| `src/main.js` | Proceso principal y permisos |
+
+Para publicar una versión: cambiá `version` en `package.json`, subí el cambio y creá la etiqueta (`git tag v1.0.1` y `git push --tags`). GitHub arma los ejecutables y los publica.
+
+Las mejoras son bienvenidas: abrí un *issue* o un *pull request*. Los géneros y artistas están en `src/core/genres.js`.
+
+## Licencia
+
+[MIT](LICENSE). Usa [Electron](https://www.electronjs.org) (MIT), [node-taglib-sharp](https://github.com/benrr101/node-taglib-sharp) (LGPL 2.1) y la tipografía Barlow (OFL).
+
+Los nombres de programas y servicios pertenecen a sus dueños. OrdenaMix no está afiliada a ninguno.
+
+---
+
+**English:** OrdenaMix is a free, open-source Windows app (Spanish UI) that sorts a DJ's music into folders by genre, year and energy, finds duplicates by sound, and exports crates or playlists for Serato, rekordbox, VirtualDJ, Traktor, Engine DJ and Mixxx.

@@ -1,0 +1,50 @@
+name: Publicar versión
+# Se activa al subir una etiqueta como v1.0.0. Arma los .exe en un Windows limpio de GitHub.
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  publicar:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --omit=dev
+      - name: Comprobar que la etiqueta coincide con la versión
+        run: |
+          $v = node -p "require('./package.json').version"
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "La etiqueta $env:GITHUB_REF_NAME no coincide con la versión $v de package.json" }
+      - name: Armar los ejecutables
+        run: |
+          npm pkg set repoSlug="$env:GITHUB_REPOSITORY"
+          npm run dist
+      - name: Calcular SHA-256
+        run: |
+          cd dist
+          Get-ChildItem OrdenaMix-*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+      - name: Certificar el origen
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/OrdenaMix-*.exe
+      - name: Crear la publicación
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist/OrdenaMix-*.exe | ForEach-Object FullName
+          gh release create $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --title "OrdenaMix $env:GITHUB_REF_NAME" --generate-notes

@@ -1,0 +1,102 @@
+{
+  "name": "ordenamix",
+  "version": "1.0.0",
+  "description": "Ordena la música de un DJ por género, año e intensidad, separa las repetidas y arma las listas para Serato y otros programas.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder --win --publish never"
+  },
+  "author": "Mateo Moyano",
+  "license": "MIT",
+  "dependencies": {
+    "node-taglib-sharp": "6.0.3"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "resedit": "3.1.1"
+  },
+  "productName": "OrdenaMix",
+  "private": true,
+  "repoSlug": "",
+  "overrides": {
+    "uuid": "11.1.1",
+    "minimatch@>=7": "11.0.27",
+    "semver@7": "7.8.6",
+    "tar": "8.2.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "build": {
+    "appId": "ar.ordenamix.app",
+    "productName": "OrdenaMix",
+    "copyright": "Mateo Moyano y colaboradores. Licencia MIT",
+    "files": [
+      "src/**/*",
+      "package.json",
+      "LICENSE",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/{test,tests,docs,example,examples}/**"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "electronLanguages": [
+      "es",
+      "es-419",
+      "en-US"
+    ],
+    "toolsets": {
+      "wine": "1.0.1"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "OrdenaMix",
+      "installerLanguages": [
+        "es_ES",
+        "en_US"
+      ],
+      "artifactName": "OrdenaMix-Instalador-${version}.${ext}",
+      "license": "LICENSE",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "OrdenaMix-Portable-${version}.${ext}"
+    },
+    "publish": null
+  }
+}
