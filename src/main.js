@@ -508,9 +508,11 @@ function edit(ids, m) {
 let found = null;
 async function checkUpdate() { found = await updater.check(); return found ? { ...found } : { latest: true }; }
 async function installUpdate() {
-  busy('scan', 'apply', 'undo', 'copy', 'analyze', 'online'); if (!found || !found.canInstall) throw new Error('Esta versión se baja desde la página');
+  // Medir y buscar datos se pueden retomar después: se cortan solos para no trabar la actualización.
+  busy('scan', 'apply', 'undo', 'copy'); for (const k of ['analyze', 'online']) if (jobs[k]) jobs[k].cancelled = true;
+  if (!found || !found.canInstall) throw new Error('Esta versión se baja desde la página');
   const f = await job('update', 'Bajando la actualización', (prog, stop) => updater.download((a, b) => prog(Math.round(a / 1e6), Math.round(b / 1e6), 'MB'), stop));
-  busy('scan', 'apply', 'undo', 'copy', 'analyze', 'online', 'dups'); flushAll(); await updater.verify(f.file);
+  busy('scan', 'apply', 'undo', 'copy', 'dups'); flushAll(); await updater.verify(f.file);
   if (TEST) return { file: f.file };
   await new Promise((ok, no) => { const c = require('child_process').spawn(f.file, [], { detached: true, stdio: 'ignore' }); c.once('error', () => no(new Error('Windows no dejó abrir el instalador. Bajalo desde la página de la versión.'))); c.once('spawn', () => { c.unref(); ok(); }); });
   setTimeout(() => app.quit(), 600); return { started: true };

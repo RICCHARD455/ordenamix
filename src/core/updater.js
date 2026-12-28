@@ -87,6 +87,8 @@ class Updater {
     for (const r of list.slice(0, 100)) {
       if (!r || typeof r !== 'object' || r.draft !== false || typeof r.tag_name !== 'string' || r.tag_name[0] !== 'v') continue;
       const version = r.tag_name.slice(1);
+      // GitHub tarda unos minutos en armar los archivos: hasta que estén, esa versión no se anuncia.
+      if (!this.asset(r.assets, version, `OrdenaMix-Instalador-${version}.exe`, MAX_EXE) || !this.asset(r.assets, version, SUMS, MAX_SUMS)) continue;
       if (this.newer(version) && (!best || compare(parse(version), parse(best.version)) > 0)) best = { version, r };
     }
     if (!best) return null;

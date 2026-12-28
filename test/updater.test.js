@@ -105,8 +105,10 @@ test('updater: la respuesta tiene que venir de GitHub', async (t) => {
 test('updater: solo se instala en Windows, no portable y con los archivos justos', async (t) => {
   const no = async (rel, opt) => { const u = make(t, [rel], opt); const r = await u.check(); assert.equal(r.version, '1.3.0'); assert.equal(r.canInstall, false); await assert.rejects(u.download(), /No hay una actualización/); };
   await no(release('1.3.0'), { platform: 'linux' }); await no(release('1.3.0'), { portable: true });
+  // Con archivos que faltan o no son válidos, la versión no se anuncia ni se puede bajar.
+  const hide = async (rel) => { const u = make(t, [rel]); assert.equal(await u.check(), null); await assert.rejects(u.download(), /No hay una actualización/); };
   const good = release('1.3.0').assets;
-  for (const assets of [undefined, null, 'x', {}, [], [null, 1], [good[0]], [good[1]], [good[0], good[0], good[1]]]) await no(release('1.3.0', { assets }));
+  for (const assets of [undefined, null, 'x', {}, [], [null, 1], [good[0]], [good[1]], [good[0], good[0], good[1]]]) await hide(release('1.3.0', { assets }));
   const base = `https://github.com/${SLUG}/releases/download/v1.3.0/`;
   for (const exe of [
     { name: nameOf('1.2.0') }, { name: `../${nameOf('1.3.0')}` }, { name: `..\\..\\${nameOf('1.3.0')}` }, { name: `C:\\Windows\\${nameOf('1.3.0')}` }, { name: nameOf('1.3.0') + ':ads' }, { name: [nameOf('1.3.0')] },
@@ -115,8 +117,8 @@ test('updater: solo se instala en Windows, no portable y con los archivos justos
     { browser_download_url: `https://github.com/otro/ordenamix/releases/download/v1.3.0/${nameOf('1.3.0')}` },
     { browser_download_url: `https://github.com/${SLUG}/releases/download/v1.1.0/${nameOf('1.3.0')}` },
     { browser_download_url: `${base}../../../../otro/x/${nameOf('1.3.0')}` }, { browser_download_url: `http://github.com/${SLUG}/releases/download/v1.3.0/${nameOf('1.3.0')}` }, { browser_download_url: `https://evil.com/${nameOf('1.3.0')}` }, { browser_download_url: null },
-  ]) await no(release('1.3.0', { exe }));
-  await no(release('1.3.0', { sums: { size: 70000 } }));
+  ]) await hide(release('1.3.0', { exe }));
+  await hide(release('1.3.0', { sums: { size: 70000 } }));
   assert.equal((await make(t, [release('1.3.0', { exe: { digest: null } })]).check()).canInstall, true);
 });
 

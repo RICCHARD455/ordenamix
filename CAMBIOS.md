@@ -1,5 +1,10 @@
 # Cambios
 
+## 1.3.2
+
+- El aviso de versión nueva aparece recién cuando el instalador está listo para bajar.
+- Podés actualizar aunque la app esté midiendo o buscando datos: lo que falte se retoma después.
+
 ## 1.3.1
 
 - El año y el género aparecen mucho antes: primero responden los servicios rápidos y el año original se confirma después, mientras seguís usando la app.
