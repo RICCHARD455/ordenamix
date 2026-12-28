@@ -1,7 +1,11 @@
 # Cambios
 
-## 1.3.2
+## 1.4.0
 
+- Reproducir ya no traba la PC: la onda se dibuja una sola vez y la placa de video la desplaza. Medir canciones de fondo ahora tiene prioridad baja y afloja mientras suena música.
+- Modo liviano en Ajustes, para PC y notebooks con pocos recursos.
+- Diseño nuevo de vidrio translúcido: el fondo toma los colores de la tapa de la canción que suena.
+- Logo nuevo.
 - Rankings nuevos: Spotify, YouTube, Shazam, Billboard Hot 100 y Last.fm, además de Apple Music y Deezer.
 - «Todos los servicios» junta los rankings de tu país en uno solo y muestra en qué puesto está cada canción en cada uno.
 - El aviso de versión nueva aparece recién cuando el instalador está listo para bajar.

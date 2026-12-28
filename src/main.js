@@ -140,7 +140,9 @@ class Lab {
     if (this.win && !this.win.isDestroyed()) return this.up;
     this.win = new BrowserWindow({ show: false, webPreferences: { preload: path.join(__dirname, 'analysis', 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
     this.up = new Promise((ok) => { this.ok = ok; }); const w = this.win; this.wc = w.webContents;
-    w.webContents.on('render-process-gone', () => { if (this.win === w) this.close(); }); w.loadURL('app://analysis/host.html').catch(() => {}); return this.up;
+    w.webContents.on('render-process-gone', () => { if (this.win === w) this.close(); }); w.loadURL('app://analysis/host.html').catch(() => {});
+    // Prioridad baja: si la PC está ocupada, lo primero es que la música y las ventanas respondan.
+    w.webContents.once('did-finish-load', () => { try { os.setPriority(w.webContents.getOSProcessId(), os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* sin permiso: sigue normal */ } }); return this.up;
   }
   // Al cerrarse contesta todo lo pendiente: nadie queda esperando.
   close() { const w = this.win; this.win = null; this.wc = null; if (this.ok) this.ok(false); this.ok = null; const l = [...this.wait.values()]; this.wait.clear(); for (const f of l) f({ lost: true }); if (w && !w.isDestroyed()) w.destroy(); }
@@ -186,7 +188,8 @@ const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', asyn
     }
     touch(t); prog(++done + unread, list.length, t.name);
   };
-  const run = async () => { while (next < list.length && !stop()) await one(list[next++]); };
+  // Mientras suena una canción mide de a una.
+  const run = async (_, i) => { while (next < list.length && !stop()) { if (i && quiet) { await new Promise((ok) => setTimeout(ok, 500)); continue; } await one(list[next++]); } };
   // Usa los núcleos de la PC, dejando dos libres y sin llenar la memoria.
   const n = Math.max(2, Math.min(6, os.availableParallelism() - 2, Math.floor(os.freemem() / 7e8)));
   try { await Promise.all(Array.from({ length: n }, run)); for (const t of again) { if (stop()) break; await one(t, true); } } finally { lab.close(); }
@@ -194,14 +197,20 @@ const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', asyn
 });
 
 /* ---------- Ondas ---------- */
+const dropWaves = (t) => { for (const x of ['.bin', '.cerca']) fsp.unlink(path.join(waveDir(), t.id + x)).catch(() => {}); };
 const waveDir = () => path.join(D(), 'ondas');
-const zooms = new Map(); let idle = null;
+const zooms = new Map(); let idle = null; let quiet = false; const near = (t) => path.join(waveDir(), t.id + '.cerca');
 // Onda con todo el detalle: se calcula solo para la canción que suena y la que sigue.
 async function zoom(t) {
   const k = `${t.id}:${t.mtime}`; if (zooms.has(k)) return zooms.get(k);
   if (t.ext === '.wma' || !t.dur || t.dur > 1500 || t.size > 400e6 || jobs.apply || jobs.undo) return null;
-  clearTimeout(idle);
-  const p = lens.ask(t, -1, 60000).then((v) => (v.wave instanceof Uint8Array && v.wave.length < 6e5 ? v.wave : null), () => null).then((w) => { if (!w) zooms.delete(k); clearTimeout(idle); idle = setTimeout(() => { if (!lens.wait.size) lens.close(); }, 60000); return w; });
+  // La primera vez se calcula; después sale del disco. Los 8 primeros bytes dicen de qué versión del archivo es.
+  const p = (async () => {
+    try { const b = await fsp.readFile(near(t)); if (b.length > 8 && b.readDoubleLE(0) === t.mtime) return b.subarray(8); } catch { /* todavía no está */ }
+    clearTimeout(idle); const v = await lens.ask(t, -1, 60000); clearTimeout(idle); idle = setTimeout(() => { if (!lens.wait.size) lens.close(); }, 15000);
+    if (!(v.wave instanceof Uint8Array) || !v.wave.length || v.wave.length > 6e5) return null;
+    const h = Buffer.alloc(8); h.writeDoubleLE(t.mtime); fsp.mkdir(waveDir(), { recursive: true }).then(() => fsp.writeFile(near(t), Buffer.concat([h, v.wave]))).catch(() => {}); return v.wave;
+  })().catch(() => null).then((w) => { if (!w) zooms.delete(k); return w; });
   zooms.set(k, p); if (zooms.size > 6) zooms.delete(zooms.keys().next().value); return p;
 }
 
@@ -371,7 +380,7 @@ const toTrash = (list) => job('trash', 'Mandando a la papelera', async (prog) =>
   for (const [i, t] of list.entries()) {
     try {
       const st = await fsp.stat(t.path); if (st.size !== t.size || Math.abs(st.mtimeMs - t.mtime) > 2000) throw new Error('cambió');
-      await shell.trashItem(t.path); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; gone.push(t.id); fsp.unlink(path.join(waveDir(), t.id + '.bin')).catch(() => {});
+      await shell.trashItem(t.path); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; gone.push(t.id); dropWaves(t);
     } catch (e) { errors.push(e.message === 'cambió' ? `${t.name} (cambió: tocá «Volver a leer»)` : t.name); }
     prog(i + 1, list.length, t.name);
   }
@@ -479,7 +488,7 @@ function setSettings(p) {
   if ('classicAge' in p) s.classicAge = int(p.classicAge, 5, 60) || 20;
   if ('slowMax' in p) s.slowMax = int(p.slowMax, 60, 130) || 95;
   if ('fastMin' in p) s.fastMin = Math.max(s.slowMax + 1, int(p.fastMin, 80, 200) || 120);
-  for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates']) if (k in p) s[k] = !!p[k];
+  for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates', 'lite']) if (k in p) s[k] = !!p[k];
   if ('country' in p && /^[a-z]{2}$/.test(p.country)) s.country = p.country;
   if ('theme' in p && ['auto', 'dark', 'light'].includes(p.theme)) { s.theme = p.theme; themeNow(p.theme); auth.store.data.theme = p.theme; auth.store.flush(); }
   if ('djApp' in p && own(dj.APPS, p.djApp)) s.djApp = p.djApp;
@@ -551,7 +560,7 @@ const isIds = (x) => x === null || x === undefined || (Array.isArray(x) && x.len
 const api = {
   state: () => ({ events: evs.data.list.map(evPub), templates: EV.TEMPLATES, settings: pub(), tracks: Object.values(T()).map(light), version: pkg.version, user: { id: me.id, name: me.name }, genres: GENRES, levels: Object.entries(org.LEVELS).map(([id, l]) => ({ id, name: l.name })), apps: Object.entries(dj.APPS).map(([id, a]) => ({ id, name: a.name, how: a.how, kind: a.kind })), year: new Date().getFullYear(), repo: pkg.repoSlug || '' }),
   addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
-  removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; fsp.unlink(path.join(waveDir(), t.id + '.bin')).catch(() => {}); } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
+  removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; dropWaves(t); } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
   pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
   pickSerato: async () => { const r = await dialog.showOpenDialog(win, { title: 'Elegí tu carpeta _Serato_', properties: ['openDirectory'] }); const f = r.filePaths && r.filePaths[0]; if (f) { if (!/^_serato_$/i.test(path.basename(f))) throw new Error('La carpeta tiene que llamarse _Serato_'); S().seratoDir = f; cfg.save(200); } return pub(); },
   scan: () => { busy('apply', 'undo'); return scan(); },
@@ -571,6 +580,7 @@ const api = {
   show: (id) => { const t = own(T(), id) && T()[id]; if (t) shell.showItemInFolder(t.path); },
   openDest: () => { if (S().dest && fs.existsSync(S().dest)) return shell.openPath(S().dest); return ''; },
   link: (u) => { if (typeof u === 'string' && EXT_OK.test(u)) return shell.openExternal(u); return null; },
+  playing: (on) => { quiet = !!on; },
   update: () => checkUpdate(), updateInstall: () => installUpdate(),
   newCode: (p) => auth.newRecovery(me.id, p),
   signOut: () => signOut(), changePass: async (o, n) => { await auth.change(me.id, o, n); if (token) { await dropSession(); await keepSession(me); } return true; },
@@ -627,7 +637,7 @@ function serve(ses) {
     const mu = new URL(req.url);
     if (mu.hostname === 'cover') {
       const id = mu.pathname.slice(1); const c = own(T(), id) ? await cover(T()[id]) : null;
-      return c ? new Response(c.data, { headers: { 'Content-Type': c.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'max-age=3600' } }) : new Response('', { status: 404 });
+      return c ? new Response(c.data, { headers: { 'Content-Type': c.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'max-age=3600', 'Access-Control-Allow-Origin': 'app://ui' } }) : new Response('', { status: 404 });
     }
     if (mu.hostname === 'wave' || mu.hostname === 'zoom') {
       const id = mu.pathname.slice(1); if (!own(T(), id)) return new Response('', { status: 404 }); const t = T()[id]; let b = null;
@@ -671,7 +681,7 @@ app.whenReady().then(async () => {
   Promise.resolve().then(() => updater.clean()).catch(() => {});
   themeNow(auth.store.data.theme); await resumeSession();
   Menu.setApplicationMenu(null);
-  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#07080a' : '#e4e9f2', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0b0e' : '#e6eaf2', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
     if (jobs.apply || jobs.undo || jobs.copy || jobs.trash) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }

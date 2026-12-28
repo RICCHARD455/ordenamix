@@ -47,7 +47,7 @@ const icBtn = (n, label, fn, a = {}) => h('button', { type: 'button', class: 'ic
 const VIEWS = { biblioteca: ['Biblioteca', vLibrary], eventos: ['Eventos', vEvents], organizar: ['Organizar', vOrganize], limpieza: ['Limpieza', vClean], rankings: ['Rankings', vCharts], historial: ['Historial', vHistory], ajustes: ['Ajustes', vSettings] };
 function nav() {
   const bad = badOnes().filter((t) => t.health.level === 'bad').length + (st.dups ? st.dups.filter((g) => g.sure).length : 0);
-  $('#nav').replaceChildren(h('div', { class: 'marca' }, 'OrdenaMix'),
+  $('#nav').replaceChildren(h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'),
     h('div', { class: 'irs' }, Object.entries(VIEWS).map(([k, [n]]) => h('button', { type: 'button', class: 'ir', 'aria-current': st.view === k ? 'page' : null, onclick: () => { if (k === 'eventos') st.ev = null; go(k); } }, n, k === 'limpieza' && bad ? h('span', { class: 'cant', title: 'Para revisar' }, N(bad)) : null))),
     h('details', { class: 'yo' }, h('summary', null, I.user.name), h('div', null, btn('Cerrar sesión', signOut), h('span', null, `Versión ${I.version}`))));
 }
@@ -168,17 +168,16 @@ const audio = h('audio'); let playing = ''; let queue = null; let onPlay = null;
 W.use((id) => (id === playing ? audio.currentTime / (audio.duration || (st.tracks.get(id) || {}).dur || 1) : -1), (t) => st.tracks.get(t.id) || t);
 audio.addEventListener('error', () => { if (audio.getAttribute('src')) toast('No se puede escuchar este archivo acá', true); });
 const marks = () => { document.querySelectorAll('.play').forEach((b) => { const on = b.dataset.id === playing && !audio.paused; b.classList.toggle('sonando', b.dataset.id === playing); b.querySelector('.pp').replaceChildren(svg(on ? PAUSE : PLAY)); }); document.querySelectorAll('[data-fila]').forEach((x) => x.classList.toggle('suena', x.dataset.fila === playing)); };
-audio.addEventListener('pause', marks); audio.addEventListener('play', () => { marks(); spin(); }); audio.addEventListener('seeked', () => spin());
+audio.addEventListener('pause', marks); audio.addEventListener('play', marks); audio.addEventListener('seeked', () => spin());
 // list: función que devuelve la cola de la que sale la canción. Sin cola, sigue una que combine.
 const playBtn = (t, list = null, cls = '') => h('button', { type: 'button', class: `play ${cls}` + (t.id === playing ? ' sonando' : ''), 'data-id': t.id, 'aria-label': `Escuchar ${t.title || t.name}`, onclick: (e) => { e.stopPropagation(); toggle(t, list); } }, cover(t), h('span', { class: 'pp' }, svg(t.id === playing && !audio.paused ? PAUSE : PLAY)));
 const tA = h('span', { class: 'num' }, '0:00'); const tB = h('span', { class: 'num' }); const rest = h('span', { class: 'num' });
 const seek = h('input', { type: 'range', min: 0, max: 1000, value: 0, 'aria-label': 'Posición', oninput: () => { if (audio.duration) { audio.currentTime = (seek.value / 1000) * audio.duration; tick(); } } });
 const vol = h('input', { type: 'range', min: 0, max: 100, value: Number(keepLocal('volumen') || 80), 'aria-label': 'Volumen', oninput: () => { setVol(); keepLocal('volumen', vol.value); } }); const setVol = () => { audio.volume = Math.min(1, Math.max(0, vol.value / 100)); vol.style.setProperty('--v', `${vol.value}%`); }; setVol();
-const z1 = h('canvas', { class: 'cerca', 'aria-hidden': 'true' }); const z2 = h('canvas', { class: 'cerca', 'aria-hidden': 'true' }); const sig = h('div', { class: 'plato sigue' });
-const still = matchMedia('(prefers-reduced-motion:reduce)'); let raf = 0;
-function spin() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; const t = st.tracks.get(playing); if (!t || $('#player').hidden) return; W.zoom(z1, t, audio.currentTime); if (!audio.paused && !still.matches) spin(); }); }
-z1.again = () => spin(); z2.again = () => { if (upNext) W.zoom(z2, upNext, 0); }; W.watch(z1); W.watch(z2);
-const tick = () => { const D = audio.duration || 0; const p = D ? audio.currentTime / D : 0; seek.value = p * 1000; seek.setAttribute('aria-valuetext', `${dur(Math.floor(audio.currentTime))} de ${dur(Math.floor(D))}`); tA.textContent = dur(Math.floor(audio.currentTime)); rest.textContent = D ? `quedan ${dur(Math.max(0, Math.floor(D - audio.currentTime)))}` : ''; if (playing) W.refresh(playing); if (still.matches) spin(); };
+const z1 = W.deck(); const z2 = W.deck('quieta'); const sig = h('div', { class: 'plato sigue' }); const still = matchMedia('(prefers-reduced-motion:reduce)'); const calm = () => still.matches || !!(I && I.settings.lite);
+let moving = false; const spin = () => { if (playing) z1.sync(audio.currentTime, moving && !audio.paused && !calm()); };
+audio.addEventListener('playing', () => { moving = true; spin(); call('playing', true); }); for (const e of ['pause', 'waiting', 'ended', 'emptied']) audio.addEventListener(e, () => { moving = false; spin(); if (e !== 'waiting') call('playing', false).catch(() => {}); });
+const tick = () => { const D = audio.duration || 0; const p = D ? audio.currentTime / D : 0; seek.value = p * 1000; seek.setAttribute('aria-valuetext', `${dur(Math.floor(audio.currentTime))} de ${dur(Math.floor(D))}`); tA.textContent = dur(Math.floor(audio.currentTime)); rest.textContent = D ? `quedan ${dur(Math.max(0, Math.floor(D - audio.currentTime)))}` : ''; if (playing) W.refresh(playing); spin(); };
 audio.addEventListener('timeupdate', tick);
 audio.addEventListener('loadedmetadata', () => { tB.textContent = dur(Math.floor(audio.duration || 0)); if (jump !== null) { audio.currentTime = jump * audio.duration; jump = null; } });
 audio.addEventListener('ended', () => { if (inQueue()) advance(); });
@@ -198,8 +197,8 @@ const facts = (t) => [t.bpm ? h('span', { class: 'd' }, h('b', { class: 'num' },
 function drawNext() {
   const t = st.tracks.get(playing); if (!t) { upNext = null; return; } const q = inQueue();
   const n = (q && q.t) || matches(t, 1)[0] || null; if (n && upNext && n.id === upNext.id && sig.dataset.q === String(!!q) && sig.childElementCount) return; upNext = n; sig.dataset.q = String(!!q); sig.hidden = !n; if (!n) { sig.replaceChildren(); return; }
-  sig.replaceChildren(z2, h('button', { type: 'button', class: 'rot', title: 'Pasar a esta canción', onclick: advance }, h('small', null, q ? 'Sigue' : 'Combina'), h('b', null, n.title || n.name), h('span', null, n.artist)), h('div', { class: 'dat' }, facts(n), h('span', { class: 'num resta' }, `dura ${dur(n.dur)}`)));
-  const go2 = () => { if (upNext !== n || !z1.clientWidth) return; if (W.load(t, 'zoom', go2) !== undefined) W.zoom(z2, n, 0); }; go2();
+  sig.replaceChildren(z2.el, h('button', { type: 'button', class: 'rot', title: 'Pasar a esta canción', onclick: advance }, h('small', null, q ? 'Sigue' : 'Combina'), h('b', null, n.title || n.name), h('span', null, n.artist)), h('div', { class: 'dat' }, facts(n), h('span', { class: 'num resta' }, `dura ${dur(n.dur)}`)));
+clearTimeout(st.z2); z2.set(null); st.z2 = setTimeout(() => { if (upNext === n && z1.el.clientWidth) z2.set(n); }, 2500);
 }
 function drawSide(el) {
   const t = st.tracks.get(playing); el.hidden = !t; if (!t) return; const l = matches(t, 12);
@@ -213,11 +212,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === ' ' && !e.repeat && !el.matches('button,summary,input:not([type=range])')) { e.preventDefault(); toggle(st.tracks.get(playing)); }
   if (e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && audio.duration) { e.preventDefault(); audio.currentTime = Math.min(audio.duration - 0.2, Math.max(0, audio.currentTime + (e.key === 'ArrowLeft' ? -10 : 10))); tick(); }
 });
-function closePlayer() { audio.pause(); const was = playing; playing = ''; setQueue(null); upNext = null; jump = null; audio.removeAttribute('src'); audio.load(); $('#player').hidden = true; sig.replaceChildren(); marks(); if (was) W.refresh(was); if (onPlay) onPlay(); }
+function closePlayer() { audio.pause(); const was = playing; playing = ''; setQueue(null); upNext = null; jump = null; audio.removeAttribute('src'); audio.load(); z1.set(null); z2.set(null); $('#player').hidden = true; ambient(); sig.replaceChildren(); marks(); if (was) W.refresh(was); if (onPlay) onPlay(); }
 function drawPlayer(t) {
   const P = $('#player'); P.hidden = false; const small = P.classList.contains('chico');
   const fold_ = icBtn(small ? 'baja' : 'sube', small ? 'Agrandar las ondas' : 'Achicar las ondas', () => { P.classList.toggle('chico'); keepLocal('chico', P.classList.contains('chico') ? '1' : ''); drawPlayer(t); });
-  P.replaceChildren(h('div', { class: 'plato' }, z1, h('div', { class: 'rot' }, h('b', null, t.title || t.name), h('span', null, t.artist)), h('div', { class: 'dat' }, facts(t), t.energy ? h('span', { class: 'd ene' }, h('b', { class: 'num' }, `${t.energy} de 6`), h('small', null, 'Intensidad')) : null, h('span', { class: 'resta' }, rest))),
+  P.replaceChildren(h('div', { class: 'plato' }, z1.el, h('div', { class: 'rot' }, h('b', null, t.title || t.name), h('span', null, t.artist)), h('div', { class: 'dat' }, facts(t), t.energy ? h('span', { class: 'd ene' }, h('b', { class: 'num' }, `${t.energy} de 6`), h('small', null, 'Intensidad')) : null, h('span', { class: 'resta' }, rest))),
     sig, h('div', { class: 'mando' }, playBtn(t, undefined), h('div', { class: 'tt' }, h('b', null, t.title || t.name), h('span', null, t.artist)), h('span', { class: 'reloj suave' }, tA, ' de ', tB)),
     h('div', { class: 'larga' }, W.make({ t }), seek), h('div', { class: 'extra' }, h('label', { class: 'vol' }, icon('volumen'), vol), fold_, icBtn('x', 'Cerrar reproductor', closePlayer)));
   spin(); drawNext();
@@ -227,7 +226,7 @@ function toggle(t, list) {
   if (list || playing !== t.id) { if (list !== undefined) setQueue(list, t.id); else if (queue && !queue().includes(t.id)) setQueue(null); }
   if (playing !== t.id) {
     const was = playing;
-    playing = t.id; jump = null; audio.src = `media://track/${t.id}`; tA.textContent = '0:00'; tB.textContent = dur(t.dur); rest.textContent = ''; seek.value = 0; upNext = null; sig.replaceChildren(); drawPlayer(t); if (was) W.refresh(was); if (onPlay) onPlay();
+    playing = t.id; jump = null; moving = false; z1.set(t); audio.src = `media://track/${t.id}`; tA.textContent = '0:00'; tB.textContent = dur(t.dur); rest.textContent = ''; seek.value = 0; upNext = null; sig.replaceChildren(); drawPlayer(t); ambient(); if (was) W.refresh(was); if (onPlay) onPlay();
   } else drawNext();
   audio.play().catch(() => {});
 }
@@ -525,7 +524,7 @@ function vSettings(m) {
   m.append(h('header', { class: 'cab' }, h('h1', null, 'Ajustes')), h('div', { class: 'cuerpo dos' }, h('div', null,
     h('section', { class: 'sec' }, h('h2', null, 'Programa de DJ'), h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Mezclo con', appSelect())), h('p', { class: 'suave' }, app().how), s.djApp === 'serato' ? h('div', { class: 'fila' }, h('span', { class: 'suave' }, s.seratoDir || 'Carpeta _Serato_: la de siempre, en Música'), btn('Cambiar', () => guard(async () => { I.settings = await call('pickSerato'); render(); }), 'link')) : null),
     h('section', { class: 'sec' }, h('h2', null, 'Tu usuario'), h('p', null, I.user.name), h('div', { class: 'fila' }, btn('Cambiar contraseña', passDialog), btn('Generar código de recuperación nuevo', codeDialog), btn('Cerrar sesión', signOut))),
-    h('section', { class: 'sec' }, h('h2', null, 'Apariencia'), h('div', { class: 'chips' }, [['dark', 'Cabina (oscuro)'], ['light', 'Estudio (claro)'], ['auto', 'Como Windows']].map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(s.theme === v), onclick: () => save({ theme: v }).then(theme) }, n)))),
+    h('section', { class: 'sec' }, h('h2', null, 'Apariencia'), h('div', { class: 'chips' }, [['dark', 'Cabina (oscuro)'], ['light', 'Estudio (claro)'], ['auto', 'Como Windows']].map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(s.theme === v), onclick: () => save({ theme: v }).then(theme) }, n))), h('label', { class: 'op' }, h('input', { type: 'checkbox', checked: !!s.lite, onchange: (e) => save({ lite: e.target.checked }).then(() => { ambient(); spin(); }) }), h('span', null, 'Modo liviano', h('small', null, 'Para PC o notebooks con pocos recursos: la onda avanza sin animación y el fondo queda fijo.')))),
     h('section', { class: 'sec' }, h('h2', null, 'Carpetas de música'), s.folders.map((f) => h('div', { class: 'fila' }, h('span', null, f), btn('Quitar de la lista', () => guard(async () => { I.settings = await call('removeFolder', f); render(); }), 'link'))), btn('Agregar carpeta', addFolder)),
     h('section', { class: 'sec' }, h('h2', null, 'Qué es nuevo, clásico, lento o rápido'), h('div', { class: 'campos' }, h('label', null, 'Es nueva si salió en los últimos (años)', num('newYears', 1, 10)), h('label', null, 'Es un clásico después de (años)', num('classicAge', 5, 60)), h('label', null, 'Es lenta debajo de (BPM)', num('slowMax', 60, 130)), h('label', null, 'Es rápida desde (BPM)', num('fastMin', 80, 200)))),
     h('section', { class: 'sec' }, h('h2', null, 'De dónde salen los datos'), chk('trustTagBpm', 'Usar el BPM que ya trae la canción', 'Si tu programa de DJ ya la analizó, suele ser el mejor dato.'), chk('trustTagGenre', 'Tener en cuenta el género que ya trae la canción', 'Desactivalo si tus archivos vienen con géneros mal puestos.'), chk('precise', 'Buscar el año de estreno original', 'Suma MusicBrainz para no confundir compilados y reediciones. Tarda alrededor de un segundo por canción.'), h('div', { class: 'campos' }, h('label', null, 'País para buscar', h('select', { onchange: (e) => save({ country: e.target.value }) }, COUNTRIES.map(([v, n]) => h('option', { value: v, selected: v === s.country }, n))))))),
@@ -550,7 +549,7 @@ async function vLogin(mode) {
   h('div', { class: 'otros' }, mode === 'in' ? [btn('Olvidé mi contraseña', () => vLogin('rec'), 'link'), btn('Crear otro usuario', () => vLogin('up'), 'link')] : s.accounts.length ? btn('Volver', () => vLogin('in'), 'link') : null));
   const t = { in: who ? `Hola, ${s.accounts.length > 1 ? 'elegí tu usuario' : who.name}` : '', up: s.accounts.length ? 'Crear otro usuario' : 'Creá tu usuario', rec: 'Recuperar el acceso' }[mode];
   const q = { in: 'Entrá para ver tu música y tus eventos.', up: s.damaged ? `El archivo de usuarios se dañó, así que hay que crear uno nuevo. La biblioteca y los eventos anteriores no se borraron: siguen en ${s.folder}` : s.had ? 'Tu biblioteca y tus eventos siguen acá: quedan en este usuario.' : 'Cada usuario tiene su propia biblioteca, eventos y ajustes en esta PC.', rec: 'Usá el código que te mostró la app cuando creaste el usuario.' }[mode];
-  $('#main').replaceChildren(h('div', { class: 'puerta' }, h('div', { class: 'eq', 'aria-hidden': 'true' }, [1, 1, 2, 1, 2, 3, 2, 3, 4, 3, 2, 3, 4, 5, 4, 5, 6, 5, 6, 6, 5, 6, 4, 5, 3, 2, 3, 4, 5, 6, 5, 6, 6, 5, 4, 3, 4, 2, 1, 1].map((n) => h('i', { class: `b${n} h${n}` }))), h('div', { class: 'marca' }, 'OrdenaMix'), h('h1', null, t), h('p', { class: 'suave' }, q), form)); (mode === 'up' ? name : mode === 'rec' ? code : p.i).focus();
+  $('#main').replaceChildren(h('div', { class: 'puerta' }, h('div', { class: 'eq', 'aria-hidden': 'true' }, [1, 1, 2, 1, 2, 3, 2, 3, 4, 3, 2, 3, 4, 5, 4, 5, 6, 5, 6, 6, 5, 6, 4, 5, 3, 2, 3, 4, 5, 6, 5, 6, 6, 5, 4, 3, 4, 2, 1, 1].map((n) => h('i', { class: `b${n} h${n}` }))), h('div', { class: 'marca' }, h('img', { src: 'icon.png', alt: '' }), 'OrdenaMix'), h('h1', null, t), h('p', { class: 'suave' }, q), form)); (mode === 'up' ? name : mode === 'rec' ? code : p.i).focus();
 }
 function showCode(code) {
   $('#main').replaceChildren(h('div', { class: 'puerta' }, h('h1', null, 'Guardá este código'), h('p', { class: 'suave' }, 'Es la única forma de entrar si te olvidás la contraseña. No se puede volver a ver: sacale una foto o anotalo.'), h('output', { class: 'codigo' }, code), btn('Ya lo guardé', () => start(), 'pri')));
@@ -583,7 +582,18 @@ window.mix.on('gone', (ids) => { if (!I) return; if (ids.includes(playing)) clos
 window.mix.on('settings', (s) => { if (I) I.settings = s; });
 window.mix.on('events', (l) => { st.events = l; });
 async function start() { I = await call('state'); document.body.classList.remove('afuera'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; if (keepLocal('chico')) $('#player').classList.add('chico'); theme(); render(); setTimeout(() => lookUpdate(), 2500); }
+/* Fondo: una mancha de color con la tapa de lo que suena. Se pinta una sola vez por canción, chica y ya desenfocada;
+   por eso los vidrios de adelante no necesitan desenfocar nada en vivo y no gastan. */
+const REST = ['#8c2f1c', '#17506e', '#6b4310', '#3d1f45']; const MOOD = ['', '#1f8a5b', '#7c9a2c', '#b8921a', '#b5681c', '#b04524', '#b02a3c']; let mood = 0;
+async function ambient() {
+  const box = $('#ambiente'); const n = ++mood; const t = playing && !(I && I.settings.lite) ? st.tracks.get(playing) : null; let pic = null;
+  if (t && !st.noCover.has(t.id)) try { const r_ = await fetch(`media://cover/${t.id}`); if (r_.ok) pic = await createImageBitmap(await r_.blob()); } catch { /* sin tapa */ } if (n !== mood) return;
+  const day = document.documentElement.dataset.tema === 'light'; const c = h('canvas', { width: 160, height: 100 }); const x = c.getContext('2d'); x.fillStyle = day ? '#cfd6e4' : '#0a0b0e'; x.fillRect(0, 0, 160, 100);
+  x.filter = `blur(16px) saturate(${day ? 1.5 : 1.7}) brightness(${day ? 1.15 : 0.62})`;
+  if (pic) { x.drawImage(pic, -24, -64, 208, 208); pic.close(); } else { const l = t && t.energy ? [MOOD[t.energy], REST[1], MOOD[t.energy], REST[3]] : REST; [[18, 8, 52], [146, 20, 56], [52, 104, 50], [128, 100, 40]].forEach(([a, b, q], i) => { x.fillStyle = l[i]; x.beginPath(); x.arc(a, b, q, 0, 7); x.fill(); }); }
+  box.append(c); const old = [...box.children].slice(0, -1); if (!old.length || calm()) { old.forEach((o) => o.remove()); return; } c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: 'ease-out' }).finished.then(() => old.forEach((o) => o.remove()), () => {});
+}
 const light = matchMedia('(prefers-color-scheme:light)'); let want = 'dark';
-function theme(v) { want = typeof v === 'string' ? v : I.settings.theme; document.documentElement.dataset.tema = want === 'auto' ? (light.matches ? 'light' : 'dark') : want; W.palette(); spin(); if (z2.again) z2.again(); }
+function theme(v) { want = typeof v === 'string' ? v : I.settings.theme; document.documentElement.dataset.tema = want === 'auto' ? (light.matches ? 'light' : 'dark') : want; W.palette(); ambient(); spin(); }
 light.addEventListener('change', () => theme(want));
 vLogin();
