@@ -49,5 +49,13 @@ jobs:
           node -e "const v=require('./package.json').version;const p=require('fs').readFileSync('CAMBIOS.md','utf8').split(/^## /m).find(x=>x.split(/\r?\n/)[0].trim()===v);if(!p)throw new Error('Falta la version '+v+' en CAMBIOS.md');require('fs').writeFileSync('notas.md',p.split(/\r?\n/).slice(1).join('\n').trim())"
           if ($LASTEXITCODE) { exit 1 }
           $files = Get-ChildItem dist/OrdenaMix-*.exe | ForEach-Object FullName
-          gh release create $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --title "OrdenaMix $env:GITHUB_REF_NAME" --notes-file notas.md
+          # Si la publicación ya se creó desde la página de GitHub, se le suman los archivos.
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE) {
+            gh release create $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --title "OrdenaMix $env:GITHUB_REF_NAME" --notes-file notas.md
+          } else {
+            gh release upload $env:GITHUB_REF_NAME $files dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE) { exit 1 }
+            gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --title "OrdenaMix $env:GITHUB_REF_NAME" --notes-file notas.md
+          }
           if ($LASTEXITCODE) { exit 1 }
