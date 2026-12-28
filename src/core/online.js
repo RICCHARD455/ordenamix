@@ -3,7 +3,7 @@
 const { norm, coreTitle, detectVersion, similar, splitArtists, sameArtist } = require('./names');
 
 const HOSTS = {
-  'api.deezer.com': 130, 'itunes.apple.com': 3100, 'rss.marketingtools.apple.com': 500, 'musicbrainz.org': 1100,
+  'api.deezer.com': 105, 'itunes.apple.com': 3100, 'rss.marketingtools.apple.com': 500, 'musicbrainz.org': 1100,
   'ws.audioscrobbler.com': 250, 'accounts.spotify.com': 500, 'api.spotify.com': 350, 'api.github.com': 1000,
 };
 const SAME_YEAR = new Set(['Original', 'Extended', 'Instrumental', 'Acapella']);
@@ -65,7 +65,7 @@ class Online {
     return (a + t) / 2 - (d > 60 ? 0.1 : 0);
   }
 
-  async deezer(r) {
+  async deezer(r, deep = false) {
     const clean = (s) => s.replace(/["\\]/g, ' ');
     let q = `artist:"${clean(r.main)}" track:"${clean(r.core)}"`;
     let d = await this.json(`https://api.deezer.com/search?limit=15&q=${encodeURIComponent(q)}`);
@@ -74,19 +74,14 @@ class Online {
     if (!hits.length) return null;
     hits.sort((a, b) => b.m - a.m || (b.x.rank || 0) - (a.x.rank || 0));
     const out = { source: 'Deezer', genres: [], pop: Math.round(Math.max(...hits.map((h) => h.x.rank || 0)) / 10000), url: hits[0].x.link };
-    const exact = hits.filter((h) => h.m >= 0.6).slice(0, 2);
-    const years = [];
-    for (const h of exact) {
-      const t = await this.json(`https://api.deezer.com/track/${Number(h.x.id)}`);
-      const y = parseInt(t.release_date || (t.album && t.album.release_date), 10); if (y > 1900) years.push(y);
-      if (t.isrc) out.isrc = out.isrc || t.isrc;
+    // El álbum trae el género y la fecha juntos, y queda guardado para las otras canciones del mismo disco.
+    const album = (id) => this.cached('dz:' + id, () => this.json(`https://api.deezer.com/album/${id}`));
+    const use = [hits[0], ...hits.slice(1).filter((h) => h.m >= 0.6).slice(0, deep ? 1 : 0)]; const years = [];
+    for (const h of use) {
+      const id = Number(h.x.album && h.x.album.id); if (!id) continue; const al = await album(id); if (h === hits[0]) out.genres = ((al.genres && al.genres.data) || []).map((g) => String(g.name));
+      const y = parseInt(al.release_date, 10); if (h.m >= 0.6 && y > 1900) years.push(y);
     }
     if (years.length) out.year = Math.min(...years);
-    const albumId = Number(hits[0].x.album && hits[0].x.album.id);
-    if (albumId) {
-      const al = await this.cached('dz:' + albumId, () => this.json(`https://api.deezer.com/album/${albumId}`));
-      out.genres = ((al.genres && al.genres.data) || []).map((g) => String(g.name));
-    }
     return out;
   }
 
@@ -146,30 +141,46 @@ class Online {
     return { source: 'Spotify', year: ys.length ? Math.min(...ys) : 0, genres: [], pop: Math.max(...hits.map((h) => h.x.popularity || 0)) };
   }
 
-  /** Junta todos los servicios para una canción. */
-  async lookup(r, { precise = true } = {}) {
-    if (!r.main || !r.core) return { ok: false, reason: 'Falta el artista o el título' };
-    const errors = [];
-    const run = (n, fn) => fn.catch((e) => { errors.push(`${n}: ${e.message}`); return null; });
-    const parts = await Promise.all([run('Deezer', this.deezer(r)), precise ? run('MusicBrainz', this.musicbrainz(r)) : null, run('Last.fm', this.lastfm(r)), run('Spotify', this.spotify(r))]);
-    const [dz, mb] = parts;
-    // Apple admite pocas consultas por minuto: se usa cuando falta el año, el género, o nadie más la encontró.
-    if (!(dz && dz.year && dz.genres.length && (!precise || (mb && mb.year)))) parts.push(await run('Apple Music', this.itunes(r)));
-    const found = parts.filter(Boolean);
-    if (!found.length) {
-      if (errors.length) { const e = new Error(errors.join('; ')); e.network = true; throw e; }
-      return { ok: false, reason: 'No apareció en ningún servicio', at: Date.now() };
-    }
-    const years = {}; const genres = [];
-    const W = { Deezer: 1, 'Apple Music': 1.2, MusicBrainz: 2, 'Last.fm': 2, Spotify: 1 };
-    for (const p of found) {
-      if (p.year) years[p.source] = p.year;
-      if (p.genres && p.genres.length) genres.push({ raw: p.genres.map(String), weight: W[p.source], source: p.source });
-      if (p.artistGenres && p.artistGenres.length) genres.push({ raw: p.artistGenres, weight: 1.2, source: p.source });
-    }
-    return { ok: true, years, genres, sources: found.map((p) => p.source), pop: Math.max(0, ...found.map((p) => p.pop || 0)), plays: Math.max(0, ...found.map((p) => p.plays || 0)),
-      isrc: (dz && dz.isrc) || '', partial: errors.length > 0, at: Date.now() };
+  // Se busca en dos vueltas: primero los servicios rápidos, para ver año y género enseguida; después los lentos.
+  async gather(list) {
+    const errors = []; const got = await Promise.all(list.map(([n, f]) => f().catch((e) => { errors.push(`${n}: ${e.message}`); return null; }))); return { parts: got.filter(Boolean), errors };
   }
+
+  static merge(on, parts) {
+    const W = { Deezer: 1, 'Apple Music': 1.2, MusicBrainz: 2, 'Last.fm': 2, Spotify: 1 };
+    const o = { ok: true, years: { ...on.years }, genres: [...(on.genres || [])], sources: [...(on.sources || [])], pop: on.pop || 0, plays: on.plays || 0, at: Date.now() };
+    for (const p of parts) {
+      if (!o.sources.includes(p.source)) o.sources.push(p.source);
+      if (p.year) o.years[p.source] = p.year;
+      if (p.genres && p.genres.length) o.genres.push({ raw: p.genres.map(String), weight: W[p.source], source: p.source });
+      if (p.artistGenres && p.artistGenres.length) o.genres.push({ raw: p.artistGenres, weight: 1.2, source: p.source });
+      o.pop = Math.max(o.pop, p.pop || 0); o.plays = Math.max(o.plays, p.plays || 0);
+    }
+    return o;
+  }
+
+  /** Primera vuelta. `pend` avisa que falta la segunda. */
+  async quick(r, { precise = true } = {}) {
+    if (!r.main || !r.core) return { ok: false, reason: 'Falta el artista o el título' };
+    const { parts, errors } = await this.gather([['Deezer', () => this.deezer(r, !precise)], ['Last.fm', () => this.lastfm(r)], ['Spotify', () => this.spotify(r)]]);
+    if (!parts.length) {
+      if (errors.length) { const e = new Error(errors.join('; ')); e.network = true; throw e; }
+      return { ok: false, reason: 'Todavía no apareció', pend: true, at: Date.now() };
+    }
+    const o = Online.merge({}, parts); o.partial = errors.length > 0; o.pend = precise || !Object.keys(o.years).length || !o.genres.length; return o;
+  }
+
+  /** Segunda vuelta: MusicBrainz confirma el año original. Apple admite pocas consultas, así que se usa solo si falta algo. */
+  async deep(r, on, { precise = true } = {}) {
+    const a = precise ? await this.gather([['MusicBrainz', () => this.musicbrainz(r)]]) : { parts: [], errors: [] };
+    let o = a.parts.length ? Online.merge(on, a.parts) : on; let errors = a.errors;
+    if (!o.ok || !Object.keys(o.years || {}).length || !(o.genres || []).length) { const b = await this.gather([['Apple Music', () => this.itunes(r)]]); errors = [...errors, ...b.errors]; if (b.parts.length) o = Online.merge(o, b.parts); }
+    if (!o.ok && errors.length) { const e = new Error(errors.join('; ')); e.network = true; throw e; }
+    if (!o.ok) return { ok: false, reason: 'No apareció en ningún servicio', at: Date.now() };
+    return { ...o, partial: !!on.partial || errors.length > 0, pend: false, at: Date.now() };
+  }
+
+  async lookup(r, opt) { const on = await this.quick(r, opt); return on.pend ? this.deep(r, on, opt) : on; }
 
   async chart(kind, arg) {
     if (kind === 'apple') {

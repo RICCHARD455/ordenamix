@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, protocol, session, safeStora
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const { execFile } = require('child_process');
@@ -59,7 +60,7 @@ function light(t) {
   return { id: t.id, name: t.name, dir: path.dirname(t.path), ext: t.ext, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues || 0,
     missing: !!t.missing, artist: r.artist, title: r.title, version: r.version, year: r.year, yearFrom: r.yearFrom, epoch: r.epoch, genre: r.genre, sub: r.sub, genreFrom: r.genreFrom,
     bpm: r.bpm, bpmFrom: r.bpmFrom, speed: r.speed, energy: r.energy, energyFrom: r.energyFrom, camelot: r.camelot, pop: r.pop, charts: r.charts, folder: (t.man || {}).folder || '',
-    analyzed: !!(t.an && t.an.energy && t.an.q), wave: (t.an && t.an.wave) || 0, health: health(t), plays: t.plays || 0, keep: !!(lib.data.keep || {})[t.id], noWave: !!(t.an && t.an.waveErr), anError: (t.an && t.an.error) || '', on: t.on ? { ok: t.on.ok, reason: t.on.reason || '', sources: t.on.sources || [], years: t.on.years || {} } : null };
+    analyzed: !!(t.an && t.an.energy && t.an.q), wave: (t.an && t.an.wave) || 0, health: health(t, (t.man || {}).energy ? '' : r.genre), plays: t.plays || 0, keep: !!(lib.data.keep || {})[t.id], noWave: !!(t.an && t.an.waveErr), anError: (t.an && t.an.error) || '', on: t.on ? { ok: t.on.ok, reason: t.on.reason || '', sources: t.on.sources || [], years: t.on.years || {}, pend: !!t.on.pend } : null };
 }
 const send = (ch, x) => { if (win && !win.isDestroyed()) win.webContents.send(ch, x); };
 let dirty = new Set(); let dirtyTimer = null;
@@ -169,8 +170,10 @@ const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', asyn
   let done = 0; let unread = 0; let next = 0; const again = [];
   const one = async (t, last) => {
     // Si ya estaba medida y solo falta la onda, no se toca lo demás.
+    if (!known(t.id)) { prog(++done + unread, list.length, t.name); return; }
     const only = !force && good(t); const v = await analyzeOne(t, only ? 1000 : 0);
     if (v.lost && !last) { again.push(t); return; }
+    if (!known(t.id)) { prog(++done + unread, list.length, t.name); return; }
     const err = v.lost ? 'El archivo hizo fallar el analizador' : v.error;
     // Un disco desconectado no es una canción dañada: no se anota nada y se conserva lo que había.
     if (err && !(await fsp.open(t.path, 'r').then((f) => f.close().then(() => true), () => false))) { unread++; prog(done + unread, list.length, t.name); return; }
@@ -183,7 +186,9 @@ const analyze = (ids, force) => job('analyze', 'Midiendo intensidad y BPM', asyn
     touch(t); prog(++done + unread, list.length, t.name);
   };
   const run = async () => { while (next < list.length && !stop()) await one(list[next++]); };
-  try { await Promise.all([run(), run()]); for (const t of again) { if (stop()) break; await one(t, true); } } finally { lab.close(); }
+  // Usa los núcleos de la PC, dejando dos libres y sin llenar la memoria.
+  const n = Math.max(2, Math.min(6, os.availableParallelism() - 2, Math.floor(os.freemem() / 7e8)));
+  try { await Promise.all(Array.from({ length: n }, run)); for (const t of again) { if (stop()) break; await one(t, true); } } finally { lab.close(); }
   return { done, unread };
 });
 
@@ -201,18 +206,26 @@ async function zoom(t) {
 
 /* ---------- Servicios de música ---------- */
 const lookup = (ids, force) => job('online', 'Buscando año y género en los servicios', async (prog, stop) => {
-  const old = Date.now() - 30 * 864e5;
-  const list = items(ids).filter(({ t }) => force || !t.on || (!t.on.ok && (t.on.at || 0) < old) || (t.on.partial && (t.on.at || 0) < Date.now() - 6 * 36e5));
-  let done = 0; let next = 0; let bad = 0; let found = 0; let failed = 0;
-  const run = async () => {
-    while (next < list.length && !stop() && bad < 8) {
-      const { t, r } = list[next++];
-      try { t.on = await online.lookup({ ...r, dur: t.dur }, { precise: S().precise }); bad = 0; if (t.on.ok) found++; touch(t); } catch { bad++; failed++; }
-      prog(++done, list.length, r.artist ? `${r.artist} - ${r.title}` : t.name);
-    }
+  const old = Date.now() - 30 * 864e5; const precise = S().precise; const all = items(ids);
+  const list = all.filter(({ t }) => force || !t.on || (!t.on.ok && !t.on.pend && (t.on.at || 0) < old) || (t.on.partial && (t.on.at || 0) < Date.now() - 6 * 36e5));
+  let bad = 0; let failed = 0;
+  const pass = async (l, note, n, one) => {
+    let next = 0; let done = 0; bad = 0;
+    const run = async () => {
+      while (next < l.length && !stop() && bad < 8) {
+        const { t, r } = l[next++];
+        if (known(t.id)) try { const v = await one(t, { ...r, dur: t.dur }); bad = 0; if (known(t.id)) { t.on = v; touch(t); } } catch { bad++; failed++; }
+        prog(++done, l.length, note + (r.artist ? `${r.artist} - ${r.title}` : t.name));
+      }
+    };
+    await Promise.all(Array.from({ length: n }, run));
   };
-  await Promise.all([run(), run(), run(), run()]);
-  return { found, failed, total: list.length, offline: bad >= 8 };
+  await pass(list, '', 8, (t, r) => online.quick(r, { precise }));
+  const offline = bad >= 8;
+  // Segunda vuelta: primero las que no tienen año.
+  const rest = offline ? [] : all.filter(({ t }) => t.on && t.on.pend).sort((a, b) => (Object.keys(a.t.on.years || {}).length ? 1 : 0) - (Object.keys(b.t.on.years || {}).length ? 1 : 0));
+  if (rest.length && !stop()) await pass(rest, 'Ya las podés usar. Confirmando el año: ', 4, (t, r) => online.deep(r, t.on, { precise }));
+  return { found: list.filter(({ t }) => t.on && t.on.ok).length, failed, total: list.length, offline };
 });
 
 function chartKeys() {
@@ -389,12 +402,12 @@ async function trash(ids) {
 
 // Limpieza: manda a la papelera canciones dañadas, o viejas que ya no suenan. Siempre las elige la persona y siempre se confirma.
 async function trashPicked(ids, kind) {
-  busy('scan', 'apply', 'undo', 'analyze'); const year = new Date().getFullYear();
-  const list = [...new Set(ids)].filter(known).map((i) => T()[i]).filter((t) => { if (kind === 'bad') return ['bad', 'warn'].includes(health(t).level); const x = resolve(t, S()); return kind === 'old' && x.year && x.year <= year - 3 && !x.charts.length; });
+  busy('scan', 'apply', 'undo'); const year = new Date().getFullYear(); const state = (t) => health(t, resolve(t, S()).genre).level;
+  const list = [...new Set(ids)].filter(known).map((i) => T()[i]).filter((t) => { if (kind === 'any') return true; if (kind === 'bad') return ['bad', 'warn'].includes(state(t)); const x = resolve(t, S()); return kind === 'old' && x.year && x.year <= year - 3 && !x.charts.length; });
   if (!list.length) throw new Error('No hay nada para borrar con esa selección');
-  const inEv = list.filter((t) => evs.data.list.some((e) => e.moments.some((m) => m.tracks.includes(t.id)))).length; const cued = list.filter((t) => t.cues).length;
-  const { response } = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Mandar a la papelera'], defaultId: 0, cancelId: 0, title: 'OrdenaMix', noLink: true, message: `¿Mandar ${list.length} ${list.length === 1 ? 'canción' : 'canciones'} a la papelera?`,
-    detail: [inEv && `${inEv} ${inEv === 1 ? 'está' : 'están'} en tus eventos.`, cued && `${cued} ${cued === 1 ? 'tiene' : 'tienen'} cues de Serato.`, `Las podés recuperar desde la Papelera de reciclaje. ${dj.APPS[S().djApp].name} las va a mostrar como perdidas hasta que las saques.`].filter(Boolean).join('\n') });
+  const inEv = list.filter((t) => evs.data.list.some((e) => e.moments.some((m) => m.tracks.includes(t.id)))).length; const cued = list.filter((t) => t.cues).length; const fine = kind === 'any' ? list.filter((t) => state(t) === 'ok').length : 0; const one = list.length === 1 ? resolve(list[0], S()) : null;
+  const { response } = TEST ? { response: 1 } : await dialog.showMessageBox(win, { type: 'warning', buttons: ['Cancelar', 'Mandar a la papelera'], defaultId: 0, cancelId: 0, title: 'OrdenaMix', noLink: true, message: one ? `¿Mandar «${one.title || list[0].name}» a la papelera?` : `¿Mandar ${list.length} canciones a la papelera?`,
+    detail: [fine && (one ? 'No le encontré ningún problema.' : `A ${fine} de ellas no les encontré ningún problema.`), inEv && `${inEv} ${inEv === 1 ? 'está' : 'están'} en tus eventos.`, cued && `${cued} ${cued === 1 ? 'tiene' : 'tienen'} cues de Serato.`, `Las podés recuperar desde la Papelera de reciclaje. ${dj.APPS[S().djApp].name} las va a mostrar como perdidas hasta que las saques.`].filter(Boolean).join('\n') });
   if (response !== 1) return { n: 0, cancelled: true };
   const { errors, gone } = await toTrash(list);
   dupGroups = dupGroups.map((g) => ({ ...g, ids: g.ids.filter((i) => T()[i]) })).filter((g) => g.ids.length > 1); for (const g of dupGroups) if (!g.ids.includes(g.best)) g.best = g.ids[0]; dupSig = '';

@@ -19,7 +19,7 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 - **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
 - **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
 - **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive. La noche entera se ve en una sola onda, con el color de cada intensidad.
-- **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Vos elegís qué va a la Papelera.
+- **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Podés eliminar de a una, las elegidas o todas: siempre pregunta y van a la Papelera.
 - **Tiene usuarios**: cada persona entra con su contraseña y ve su propia biblioteca, eventos y ajustes.
 - **Avisa cuando hay una versión nueva** y la instala si le decís que sí.
 - **Muestra los rankings** por país o género, cuáles ya tenés y cuáles te faltan.
@@ -43,13 +43,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.3.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.3.1.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.3.0.exe --repo RICCHARD455/ordenamix
+gh attestation verify .\OrdenaMix-Instalador-1.3.1.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música
@@ -66,7 +66,7 @@ Igual que con cualquier programa que mueve archivos, hacé una copia de segurida
 ## Límites
 
 - El BPM y la intensidad son una estimación. En algunos temas el BPM puede salir a la mitad o al doble; se corrige con ÷2 y ×2.
-- La búsqueda del año original tarda alrededor de un segundo por canción, porque MusicBrainz pone ese límite.
+- El año y el género aparecen primero con los servicios rápidos. Confirmar el año original tarda alrededor de un segundo por canción, porque MusicBrainz pone ese límite; mientras tanto podés usar la app.
 - Si venís de una versión anterior, tocá **Completar datos** para que las canciones ya medidas tengan su onda.
 - «Combinan» compara BPM y tono estimados: es una sugerencia, probala con el oído.
 - Los archivos WMA y los de más de 25 minutos se ordenan, pero no se miden. A los WMA y a los M4A fragmentados tampoco se les escriben datos, para no dañarlos.

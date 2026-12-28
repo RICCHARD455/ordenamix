@@ -1,7 +1,7 @@
 'use strict';
 // Ventana oculta: decodifica el audio con el motor de Chromium y lo pasa al analizador.
 const RATE = 44100; // hace falta la calidad completa para detectar malas descargas
-const workers = [0, 1].map(() => new Worker('worker.js'));
+const workers = Array.from({ length: Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2)) }, () => new Worker('worker.js'));
 let n = 0; const wait = new Map();
 workers.forEach((w) => { w.onmessage = ({ data }) => { const p = wait.get(data.n); wait.delete(data.n); if (data.e) p.no(new Error(data.e)); else p.ok(data.v); }; });
 const run = (pcm, points) => new Promise((ok, no) => { n++; wait.set(n, { ok, no }); workers[n % workers.length].postMessage({ n, pcm, points, rate: RATE }, pcm.map((c) => c.buffer)); });

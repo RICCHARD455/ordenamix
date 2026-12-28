@@ -13,7 +13,10 @@ function h(tag, a, ...kids) {
 const add = (el, ...k) => el.append(...k.flat(3).filter((c) => c !== null && c !== undefined && c !== false && c !== ''));
 const svg = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 12 12'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', d); s.append(p); return s; };
 const PLAY = 'M2 1l9 5-9 5z'; const PAUSE = 'M2 1h3v10H2zM7 1h3v10H7z';
-const ENERGY = ['Sin medir', 'Chill', 'Suave', 'Media', 'Movida', 'Fuerte', 'Explosiva'];
+const ENERGY = ['Sin medir', 'Chill', 'Suave', 'Media', 'Movida', 'Fuerte', 'Explosiva', 'Para revisar'];
+// Las dañadas o sospechosas no cuentan como tranquilas: van aparte.
+const doubt = (t) => !t.keep && !t.missing && (t.health.level === 'bad' || t.health.issues.some((x) => ['weak', 'silence'].includes(x.code)));
+const level = (t) => (doubt(t) ? 7 : t.energy);
 const N = (n) => Number(n || 0).toLocaleString('es-AR');
 const pl = (n, a, b) => `${N(n)} ${n === 1 ? a : b}`;
 const size = (b) => (b > 1e9 ? `${(b / 1e9).toLocaleString('es-AR', { maximumFractionDigits: 1 })} GB` : `${Math.max(b ? 1 : 0, Math.round(b / 1e6)).toLocaleString('es-AR')} MB`);
@@ -53,8 +56,8 @@ document.addEventListener('keydown', (e) => { const d = $('.yo[open]'); if (d &&
 // Las pantallas se funden entre sí en vez de cambiar de golpe.
 function go(v) { const f = () => { st.view = v; render(); $('#main').focus({ preventScroll: true }); }; if (document.startViewTransition && !still.matches && v !== st.view) { const x = document.startViewTransition(f); for (const p of [x.ready, x.finished, x.updateCallbackDone]) p.catch(() => {}); } else f(); }
 function render(keep) {
-  const m = $('#main'); const y = m.scrollTop; const l = $('.halladas'); const ly = l ? l.scrollTop : 0; const f = document.activeElement; const inside = m.contains(f); const lab = inside && f.getAttribute('aria-label');
-  onPlay = null; nav(); m.replaceChildren(); m.dataset.vista = st.view; VIEWS[st.view][1](m); drawNext(); marks(); m.scrollTop = keep ? y : 0; if (!keep) return;
+  const m = $('#main'); const y = m.scrollTop; const l = $('.halladas'); const ly = l ? l.scrollTop : 0; const v = keep && $('.vis'); const vy = v ? v.scrollTop : 0; const f = document.activeElement; const inside = m.contains(f); const lab = inside && f.getAttribute('aria-label');
+  onPlay = null; nav(); m.replaceChildren(); m.dataset.vista = st.view; VIEWS[st.view][1](m); drawNext(); marks(); m.scrollTop = keep ? y : 0; if (!keep) return; if (vy && $('.vis')) $('.vis').scrollTop = vy;
   const n = $('.halladas'); if (n) n.scrollTop = ly;
   if (inside) { const t = lab && [...m.querySelectorAll('[aria-label]')].find((e) => e.getAttribute('aria-label') === lab); (t || m).focus({ preventScroll: true }); }
 }
@@ -78,7 +81,7 @@ function filtered(ignoreEnergy) {
   for (const t of st.tracks.values()) {
     if (st.genre && t.genre !== st.genre && t.sub !== st.genre) continue;
     if (st.epoch && t.epoch.id !== st.epoch) continue;
-    if (!ignoreEnergy && st.energy !== null && t.energy !== st.energy) continue;
+    if (!ignoreEnergy && st.energy !== null && level(t) !== st.energy) continue;
     if (st.gap === 'genero' && t.genre) continue; if (st.gap === 'anio' && t.year) continue; if (st.gap === 'ranking' && !t.charts.length) continue; if (st.gap === 'error' && !t.anError) continue; if (st.gap === 'falta' && !t.missing) continue;
     if (q.length) { const s = t._s || (t._s = fold(`${t.artist} ${t.title} ${t.name} ${t.genre} ${t.sub} ${t.year}`)); if (!q.every((w) => s.includes(w))) continue; }
     out.push(t);
@@ -89,7 +92,7 @@ const KEY = { title: (t) => fold(t.title), genre: (t) => fold(t.genre + t.sub), 
 function vLibrary(m) {
   if (!st.tracks.size) return vWelcome(m);
   const title = h('p');
-  const missOn = () => [...st.tracks.values()].filter((t) => !t.on).length; const missAn = () => [...st.tracks.values()].filter((t) => !t.missing && !t.anError && (!t.analyzed || (!t.wave && !t.noWave))).length;
+  const missOn = () => [...st.tracks.values()].filter((t) => !t.on || t.on.pend).length; const missAn = () => [...st.tracks.values()].filter((t) => !t.missing && !t.anError && (!t.analyzed || (!t.wave && !t.noWave))).length;
   const prep = btn('Completar datos', () => prepare(), 'pri');
   m.append(h('header', { class: 'cab' }, h('div', null, h('h1', null, 'Biblioteca'), title), h('div', { class: 'fila' }, btn('Agregar carpeta', addFolder), btn('Volver a leer', () => guard(async () => { const r = await call('scan'); toast(r.added ? `${pl(r.added, 'canción nueva', 'canciones nuevas')}` : 'No hay canciones nuevas'); })), prep)));
   const crate = h('div', { class: 'batea', role: 'group', 'aria-label': 'Filtrar por intensidad' }); m.append(crate);
@@ -99,7 +102,7 @@ function vLibrary(m) {
   m.append(h('div', { class: 'filtros fila' }, h('input', { type: 'search', placeholder: 'Buscar por canción, artista, género o año', value: st.q, 'aria-label': 'Buscar', oninput: (e) => { st.q = e.target.value; upd(); } }), gs,
     sel('Época', st.epoch, [['', 'Todas las épocas'], ['new', `Nueva (${yr - s.newYears + 1} a ${yr})`], ['mid', 'Intermedia'], ['classic', `Clásicos (hasta ${yr - s.classicAge})`], ['none', 'Sin año']], (v) => { st.epoch = v; }),
     sel('Mostrar', st.gap, [['', 'Mostrar todo'], ['ranking', 'Están en un ranking'], ['genero', 'Les falta el género'], ['anio', 'Les falta el año'], ['error', 'No se pudieron medir'], ['falta', 'Archivo no encontrado']], (v) => { st.gap = v; })));
-  const acc = h('div', { class: 'acc', hidden: true }); m.append(acc);
+  const acc = h('div', { class: 'acc', hidden: true }); const rev = h('div', { class: 'acc quieta rev', hidden: true }); m.append(rev, acc);
   const H = 58; const inner = h('div'); inner.style.position = 'relative'; const vis = h('div', { class: 'vis', tabindex: 0, 'aria-label': 'Canciones' }, inner);
   const all = h('input', { type: 'checkbox', 'aria-label': 'Seleccionar todas las que se ven', onchange: (e) => { if (e.target.checked) rows.forEach((t) => st.sel.add(t.id)); else st.sel.clear(); bar(); drawRows(true); } });
   const enc = h('div', { class: 'enc' });
@@ -121,22 +124,24 @@ function vLibrary(m) {
         playBtn(t, () => { const l = rows.map((x) => x.id); return () => l; }), h('div', { title: `${t.dir}\n${t.name}` }, h('div', { class: 't' + (t.missing ? ' mal' : '') }, t.title || t.name), h('div', { class: 'a' }, t.artist || 'Artista desconocido')), wave(t, () => { const l = rows.map((x) => x.id); return () => l; }),
         h('div', { title: t.genreFrom ? `Según ${t.genreFrom}` : '' }, t.genre ? h('div', { class: 't' }, t.sub || t.genre) : h('span', { class: 'suave' }, 'Falta'), t.sub ? h('div', { class: 'a' }, t.genre) : null),
         h('span', { class: 'num' + (t.year ? '' : ' suave'), title: t.yearFrom ? `Según ${t.yearFrom}` : '' }, t.year || 'Falta'), h('span', { class: 'num', title: t.bpm ? `${t.speed.name}, según ${t.bpmFrom}` : '' }, t.bpm ? Math.round(t.bpm) : ''),
-        t.anError ? h('span', { class: 'suave', title: t.anError }, 'No se pudo') : bars(t.energy), h('span', { class: 'num' }, t.camelot),
-        h('span', { class: 'suave', title: t.charts.map((c) => `Puesto ${c.pos} en ${c.name}`).join('\n') }, t.charts.length ? h('span', { class: 'bien' }, `Puesto ${t.charts[0].pos}`) : t.pop ? `${t.pop} de 100` : t.on && !t.on.ok ? 'No encontrada' : ''));
+        doubt(t) ? h('span', { class: 'mal', title: t.health.issues.map((x) => x.text).join('\n') }, t.health.level === 'bad' ? 'Dañada' : 'Revisar') : t.anError ? h('span', { class: 'suave', title: t.anError }, 'No se pudo') : bars(t.energy), h('span', { class: 'num' }, t.camelot),
+        h('span', { class: 'suave', title: t.charts.map((c) => `Puesto ${c.pos} en ${c.name}`).join('\n') }, t.charts.length ? h('span', { class: 'bien' }, `Puesto ${t.charts[0].pos}`) : t.pop ? `${t.pop} de 100` : t.on && !t.on.ok ? (t.on.pend ? 'Buscando' : 'No encontrada') : ''),
+        icBtn('limpieza', `Eliminar ${t.title || t.name}`, () => erase([t.id], 'any')));
       r.style.top = `${i * H}px`; live.set(i, r); fr.append(r);
     }
     inner.append(fr);
   };
   vis.addEventListener('scroll', () => drawRows(), { passive: true });
   function bar() {
+    rev.hidden = st.energy !== 7 || !rows.length || st.sel.size > 0; if (!rev.hidden) rev.replaceChildren(h('b', null, `${pl(rows.length, 'canción', 'canciones')} para revisar. Escuchalas antes de borrarlas.`), btn('Elegir todas', () => { rows.forEach((t) => st.sel.add(t.id)); bar(); drawRows(true); }), btn(`Eliminar todas (${N(rows.length)})`, () => erase(rows.map((t) => t.id), 'any')));
     const n = st.sel.size; acc.hidden = !n; all.checked = n > 0 && n >= rows.length; const ids = () => [...st.sel];
-    acc.replaceChildren(h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mandar a una carpeta', () => folderDialog(ids())), st.events.length ? btn('Sumar a un evento', () => toEventDialog(ids())) : null, btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); }));
+    acc.replaceChildren(...[h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mandar a una carpeta', () => folderDialog(ids())), st.events.length ? btn('Sumar a un evento', () => toEventDialog(ids())) : null, btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, n < rows.length ? btn(`Elegir todas (${N(rows.length)})`, () => { rows.forEach((t) => st.sel.add(t.id)); bar(); drawRows(true); }) : null, btn(n === 1 ? 'Eliminar' : `Eliminar elegidas (${N(n)})`, () => erase(ids(), 'any')), btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); })].filter(Boolean));
   }
   function upd() {
-    const base = filtered(true); const cnt = [0, 0, 0, 0, 0, 0, 0]; base.forEach((t) => { cnt[t.energy]++; });
-    rows = st.energy === null ? base : base.filter((t) => t.energy === st.energy);
+    const base = filtered(true); const cnt = [0, 0, 0, 0, 0, 0, 0, 0]; base.forEach((t) => { cnt[level(t)]++; });
+    rows = st.energy === null ? base : base.filter((t) => level(t) === st.energy);
     if (st.sort !== 'added') { const k = KEY[st.sort]; rows.sort((x, y) => { const p = k(x); const q = k(y); return (p < q ? -1 : p > q ? 1 : 0) * st.dir; }); }
-    const top = Math.max(1, ...cnt); crate.replaceChildren(...[1, 2, 3, 4, 5, 6, 0].filter((e) => e || cnt[0] || st.energy === 0).map((e) => { const col = h('i', { class: `b${e}` }); col.style.height = `${cnt[e] ? 8 + 92 * Math.sqrt(cnt[e] / top) : 3}%`; return h('button', { type: 'button', class: st.energy !== null ? 'hay' : '', 'aria-pressed': st.energy === e ? 'true' : 'false', onclick: () => { st.energy = st.energy === e ? null : e; upd(); } }, h('span', { class: 'col' }, col), h('b', null, ENERGY[e]), h('span', { class: 'n' }, N(cnt[e]))); }));
+    const top = Math.max(1, ...cnt); crate.replaceChildren(...[1, 2, 3, 4, 5, 6, 7, 0].filter((e) => (e && e < 7) || cnt[e] || st.energy === e).map((e) => { const col = h('i', { class: `b${e}` }); col.style.height = `${cnt[e] ? 8 + 92 * Math.sqrt(cnt[e] / top) : 3}%`; return h('button', { type: 'button', class: st.energy !== null ? 'hay' : '', 'aria-pressed': st.energy === e ? 'true' : 'false', onclick: () => { st.energy = st.energy === e ? null : e; upd(); } }, h('span', { class: 'col' }, col), h('b', null, ENERGY[e]), h('span', { class: 'n' }, N(cnt[e]))); }));
     const genres = new Map(); for (const t of st.tracks.values()) if (t.genre) genres.set(t.genre, (genres.get(t.genre) || 0) + 1);
     gs.replaceChildren(h('option', { value: '' }, 'Todos los géneros'), ...[...genres].sort((x, y) => y[1] - x[1]).map(([g, n]) => h('option', { value: g, selected: g === st.genre }, `${g} (${N(n)})`)));
     title.textContent = rows.length === st.tracks.size ? pl(rows.length, 'canción', 'canciones') : `${N(rows.length)} de ${N(st.tracks.size)} canciones`;
@@ -423,6 +428,9 @@ function toEventDialog(ids) {
   dialog('Sumar a un evento', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Evento', s), h('label', { class: 'ancho' }, 'Momento', mo)), 'Sumar canciones', async () => { const e = st.events.find((x) => x.id === s.value); const x = e.moments.find((y) => y.id === mo.value); const n = ids.filter((i) => !x.tracks.includes(i)); x.tracks.push(...n); await saveEv(e, false); toast(n.length ? `Sumé ${pl(n.length, 'canción', 'canciones')} a ${e.name}` : 'Ya estaban en ese momento'); });
 }
 
+// Siempre pregunta antes y siempre va a la Papelera de Windows.
+const erase = (ids, kind) => guard(async () => { const r = await call('trashPicked', ids, kind); if (r.cancelled) return; toast(r.errors.length ? `Quedaron ${N(r.errors.length)} sin borrar: ${r.errors.slice(0, 2).join(', ')}` : `${pl(r.n, 'canción', 'canciones')} en la papelera`, r.errors.length > 0); });
+
 /* ---------- Limpieza ---------- */
 const badOnes = () => [...st.tracks.values()].filter((t) => !t.missing && !t.keep && (t.health.level === 'bad' || t.health.level === 'warn'));
 const inEvents = () => new Set(st.events.flatMap((e) => e.moments.flatMap((x) => x.tracks)));
@@ -450,16 +458,16 @@ function vClean(m) {
     if (old.unknown) c.append(h('p', { class: 'suave nota' }, `${pl(old.unknown, 'canción vieja no tiene', 'canciones viejas no tienen')} popularidad conocida, así que no se incluyen.`)); }
   if (!list.length) { c.append(h('p', { class: 'nada' }, tab === 'mal' ? 'No encontré canciones mal descargadas.' : 'No hay canciones con esas condiciones.')); return; }
   const cnt = h('b'); const act = h('div', { class: 'acc quieta' }); const max = 400; const shown = list.slice(0, max);
-  const all = h('input', { type: 'checkbox', 'aria-label': 'Elegir todas', onchange: () => { if (all.checked) shown.forEach((t) => pick.add(t.id)); else pick.clear(); rows_.querySelectorAll('input').forEach((i) => { i.checked = pick.has(i.dataset.id); }); upd(); } });
-  const del = btn('Mandar a la papelera', () => guard(async () => { const r = await call('trashPicked', [...pick], tab === 'mal' ? 'bad' : 'old'); if (r.cancelled) return; toast(r.errors.length ? `Quedaron ${N(r.errors.length)} sin borrar: ${r.errors.slice(0, 2).join(', ')}` : `${pl(r.n, 'canción', 'canciones')} en la papelera`, r.errors.length > 0); }));
+  const all = h('input', { type: 'checkbox', 'aria-label': 'Elegir todas', onchange: () => { if (all.checked) list.forEach((t) => pick.add(t.id)); else pick.clear(); rows_.querySelectorAll('input').forEach((i) => { i.checked = pick.has(i.dataset.id); }); upd(); } });
+const kind = tab === 'mal' ? 'bad' : 'old'; const del = btn('Eliminar elegidas', () => erase([...pick], kind)); const delAll = btn(`Eliminar todas (${N(list.length)})`, () => erase(list.map((t) => t.id), kind));
   const keep = btn('Conservar', () => guard(async () => { const l = [...pick]; await call('keepSong', l, true); for (const i of l) st.tracks.get(i).keep = true; st.pick = null; render(true); toast(`No vuelvo a marcar ${l.length === 1 ? 'esa canción' : 'esas canciones'}`, false, ['Deshacer', () => { call('keepSong', l, false); for (const i of l) if (st.tracks.has(i)) st.tracks.get(i).keep = false; render(true); }]); }));
   const save = tab === 'mal' ? btn('Guardar lista para volver a bajarlas', () => guard(async () => { if (await call('saveMissing', 'mal', list.filter((t) => pick.has(t.id)).map((t) => `${t.artist || 'Artista desconocido'} - ${t.title || t.name}`))) toast('Lista guardada'); })) : null;
-  const upd = () => { const n = pick.size; const sz = list.filter((t) => pick.has(t.id)).reduce((a, t) => a + t.size, 0); cnt.textContent = n ? `${pl(n, 'elegida', 'elegidas')}, ${size(sz)}` : 'Ninguna elegida'; for (const b of [del, keep, save]) if (b) b.disabled = !n; all.checked = n > 0 && n === shown.length; };
+  const upd = () => { const n = pick.size; const sz = list.filter((t) => pick.has(t.id)).reduce((a, t) => a + t.size, 0); cnt.textContent = n ? `${pl(n, 'elegida', 'elegidas')}, ${size(sz)}` : 'Ninguna elegida'; for (const b of [del, keep, save]) if (b) b.disabled = !n; del.textContent = n ? `Eliminar elegidas (${N(n)})` : 'Eliminar elegidas'; all.checked = n > 0 && n === list.length; };
   const ev = inEvents();
   const rows_ = h('div', { class: 'limpia' }, shown.map((t) => h('div', { class: 'sucia' }, h('input', { type: 'checkbox', checked: pick.has(t.id), 'data-id': t.id, 'aria-label': `Elegir ${t.title || t.name}`, onchange: (e) => { if (e.target.checked) pick.add(t.id); else pick.delete(t.id); upd(); } }), playBtn(t), h('div', { class: 'tt' }, h('b', null, t.title || t.name), h('span', { title: `${t.dir}\n${t.name}` }, t.artist || t.dir)), wave(t),
     tab === 'mal' ? h('div', { class: 'por' }, t.health.issues.map((x) => h('div', { class: x.level === 'bad' ? 'mal' : '' }, x.text)), t.cues || ev.has(t.id) ? h('div', { class: 'suave' }, [ev.has(t.id) && 'Está en un evento', t.cues && 'Tiene cues'].filter(Boolean).join('. ')) : null) : h('div', { class: 'por' }, h('div', null, `Es de ${t.year}`), h('div', { class: 'suave' }, [`Popularidad ${t.pop} de 100`, t.plays && `la pasaste ${pl(t.plays, 'vez', 'veces')}`, t.cues && 'tiene cues'].filter(Boolean).join(', '))),
-    h('span', { class: 'num suave' }, `${dur(t.dur)}, ${t.lossless ? t.ext.slice(1).toUpperCase() : `${t.bitrate} kbps`}`))));
-  act.append(all, cnt, ...[save, keep, del].filter(Boolean)); c.append(act, rows_); if (list.length > max) c.append(h('p', { class: 'suave' }, `Se muestran ${max} de ${N(list.length)}.`)); upd();
+    h('span', { class: 'num suave' }, `${dur(t.dur)}, ${t.lossless ? t.ext.slice(1).toUpperCase() : `${t.bitrate} kbps`}`), icBtn('limpieza', `Eliminar ${t.title || t.name}`, () => erase([t.id], kind)))));
+  act.append(h('label', { class: 'todas' }, all, 'Elegir todas'), cnt, ...[save, keep, delAll, del].filter(Boolean)); c.append(act, rows_); if (list.length > max) c.append(h('p', { class: 'suave' }, `Se muestran ${max} de ${N(list.length)}.`)); upd();
 }
 
 /* ---------- Repetidas ---------- */
@@ -565,7 +573,7 @@ function drawJobs() { $('#jobs').replaceChildren(...Object.values(st.jobs).map((
 window.mix.on('job', (j) => { if (!I) return; if (j.end && ['analyze', 'online', 'scan'].includes(j.name)) setTimeout(() => { if (I && st.view === 'limpieza' && st.tab !== 'rep') { st.pick = null; render(true); } }, 900); if (j.end) delete st.jobs[j.name]; else st.jobs[j.name] = j; drawJobs(); if (j.end && refreshLib && st.view === 'biblioteca' && st.tracks.size) refreshLib(); });
 let lazy = 0;
 window.mix.on('tracks', (l) => { if (!I) return; const was = st.tracks.size; for (const t of l) st.tracks.set(t.id, t); if (!was && st.view === 'biblioteca') { render(); return; } if (!lazy) lazy = setTimeout(() => { lazy = 0; if (I) nav(); if (!I) return; if (st.view === 'biblioteca' && refreshLib) refreshLib(); }, 500); });
-window.mix.on('gone', (ids) => { if (!I) return; if (ids.includes(playing)) closePlayer(); for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(); });
+window.mix.on('gone', (ids) => { if (!I) return; if (ids.includes(playing)) closePlayer(); for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(true); });
 window.mix.on('settings', (s) => { if (I) I.settings = s; });
 window.mix.on('events', (l) => { st.events = l; });
 async function start() { I = await call('state'); document.body.classList.remove('afuera'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; if (keepLocal('chico')) $('#player').classList.add('chico'); theme(); render(); setTimeout(() => lookUpdate(), 2500); }

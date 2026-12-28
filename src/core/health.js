@@ -14,7 +14,10 @@ const num = (x) => (Number.isFinite(x) && x > 0 ? x : 0);
 const time = (s) => { const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const soundsLike = (hz) => (hz < 12500 ? 64 : hz < 15700 ? 96 : 128);
 
-function health(track) {
+// Géneros que casi nunca suenan tranquilos: si uno da «Chill», conviene escucharlo.
+const LIVELY = new Set(['Cuarteto', 'Cumbia', 'Reggaetón', 'Electrónica', 'Disco y Funk']);
+
+function health(track, genre = '') {
   const t = track || {}; const an = t.an || {}; const q = an.q || null; const tag = t.tag || {};
   const ext = String(t.ext || '').toLowerCase(); const size = num(t.size); const kbps = num(t.bitrate); const real = num(an.realDur); const dur = num(t.dur);
   const issues = []; const add = (level, code, text) => issues.push({ code, level, text });
@@ -52,6 +55,11 @@ function health(track) {
     if (q.glitches >= 3) add('warn', 'glitches', 'Tiene cortes en el medio');
     if (q.cutEnd && !cut && !tool && len >= 45 && !issues.length) add('warn', 'cutEnd', 'Termina de golpe: puede estar incompleta');
     if (q.clip >= 0.03) add('warn', 'clip', 'Está muy saturada: suena distorsionada');
+  }
+
+  if (!issues.length && !tool && an.energy === 1) {
+    if (an.loudness <= -32) add('warn', 'weak', 'Se escucha muy baja');
+    else if (LIVELY.has(genre)) add('warn', 'weak', `Suena demasiado tranquila para ser ${genre}. Escuchala antes de borrarla`);
   }
 
   // Calidad: primero lo que declara, después si el sonido lo desmiente

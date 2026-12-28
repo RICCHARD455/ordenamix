@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.3.1
+
+- El año y el género aparecen mucho antes: primero responden los servicios rápidos y el año original se confirma después, mientras seguís usando la app.
+- La intensidad se mide usando más núcleos de tu PC.
+- Las canciones dañadas o sospechosas ya no se mezclan con las tranquilas: van aparte, en «Para revisar».
+- Podés eliminar de a una, elegir todas, eliminar las elegidas o eliminar todas, desde Biblioteca y desde Limpieza. Siempre pregunta y siempre van a la Papelera.
+
 ## 1.3.0
 
 - Ondas reales en cada canción: tocá la onda para escuchar desde ese punto.
