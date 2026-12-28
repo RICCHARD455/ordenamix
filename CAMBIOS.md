@@ -1,5 +1,9 @@
 # Cambios
 
+## 1.4.1
+
+- Actualizar es un solo toque: el cartel muestra cuánto falta, la app se cierra, se instala sola y vuelve a abrirse. Ya no hay que completar el instalador a mano.
+
 ## 1.4.0
 
 - Reproducir ya no traba la PC: la onda se dibuja una sola vez y la placa de video la desplaza. Medir canciones de fondo ahora tiene prioridad baja y afloja mientras suena música.

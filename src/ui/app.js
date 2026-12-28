@@ -562,20 +562,28 @@ function passDialog() {
 const signOut = () => guard(async () => { await saving; await call('signOut'); $('#toasts').replaceChildren(); st.tracks.clear(); st.events = []; st.sel.clear(); Object.assign(st, { dups: null, plan: null, result: null, chart: null, ev: null, opt: null, pick: null, view: 'biblioteca', q: '', genre: '', epoch: '', energy: null, gap: '' }); st.noCover.clear(); W.clear(); I = null; vLogin(); });
 
 /* ---------- Actualizaciones: avisa apenas hay internet ---------- */
-let updSeen = ''; let updAt = 0; let retry = false;
+let updStep = null; let updSeen = ''; let updAt = 0; let retry = false;
 async function lookUpdate(manual) {
   if (!I || (!manual && (!I.settings.checkUpdates || !navigator.onLine || Date.now() - updAt < 3e5))) return; updAt = Date.now();
   let r; try { r = await call('update'); } catch (e) { if (manual) toast(e.message, true); updAt = Date.now() - 3e5 + 6e4; retry = true; return; }
   retry = false; if (!I) { updAt = 0; return; } if (!r.version) { if (manual) toast('Tenés la última versión'); return; } if (!manual && (updSeen === r.version || document.querySelector('dialog'))) { if (updSeen !== r.version) updAt = 0; return; }
-  updSeen = r.version; const pr = h('div'); const later = btn('Más tarde', () => { call('cancel', 'update').catch(() => {}); d.close(); });
-  const ok = btn(r.canInstall ? 'Actualizar ahora' : 'Ir a la descarga', async () => { try { if (!r.canInstall) { await call('link', r.page); d.close(); return; } pr.textContent = 'Bajando y comprobando la actualización. El instalador se abre solo.'; await saving; await call('updateInstall'); pr.textContent = 'Abriendo el instalador'; } catch (e) { pr.textContent = e.message; pr.className = 'mal'; } }, 'pri');
-  const d = h('dialog', { 'aria-label': 'Actualización' }, h('h2', null, `Hay una versión nueva: ${r.version}`), h('p', { class: 'suave' }, `Tenés la ${I.version}. Tu música, tus eventos y tus ajustes quedan como están.`), r.notes ? h('div', { class: 'novedades' }, r.notes) : null, pr, h('div', { class: 'fin' }, later, ok)); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
+  updSeen = r.version; let going = false; const pr = h('div', { class: 'avance', role: 'status', hidden: true }); const txt = h('p'); const bar_ = h('progress', { max: 100 }); pr.append(txt, bar_);
+  const say = (t, p, bad) => { pr.hidden = false; txt.textContent = t; txt.className = bad ? 'mal' : ''; bar_.hidden = bad; if (p === undefined) bar_.removeAttribute('value'); else bar_.value = p; };
+  updStep = (x) => { if (going && !x.end && x.total) say(`Bajando ${N(x.done)} de ${N(x.total)} MB (${Math.round((x.done / x.total) * 100)}%)`, (x.done / x.total) * 100); };
+  const later = btn('Más tarde', () => { call('cancel', 'update').catch(() => {}); d.close(); });
+  const ok = btn(r.canInstall ? 'Actualizar ahora' : 'Ir a la descarga', async () => {
+    if (!r.canInstall) { await call('link', r.page); d.close(); return; }
+    going = true; ok.disabled = true; later.textContent = 'Cancelar'; say('Preparando la descarga');
+    try { await saving; await call('updateInstall'); later.disabled = true; say('Instalando. La app se cierra y vuelve a abrirse sola en un momento.'); } catch (e) { say(e.message, 0, true); later.textContent = 'Más tarde'; ok.disabled = false; ok.textContent = 'Probar de nuevo'; }
+    going = false;
+  }, 'pri');
+  const d = h('dialog', { 'aria-label': 'Actualización' }, h('h2', null, `Hay una versión nueva: ${r.version}`), h('p', { class: 'suave' }, `Tenés la ${I.version}. Tu música, tus eventos y tus ajustes quedan como están.`), r.notes ? h('div', { class: 'novedades' }, r.notes) : null, r.canInstall ? null : h('p', { class: 'suave' }, 'Estás usando la versión portable: bajá el instalador desde la página para que las próximas se actualicen solas.'), pr, h('div', { class: 'fin' }, later, ok)); d.addEventListener('close', () => { updStep = null; d.remove(); }); document.body.append(d); d.showModal();
 }
 window.addEventListener('online', () => { if (retry) updAt = 0; setTimeout(() => lookUpdate(), 3000); }); setInterval(() => lookUpdate(), 6 * 36e5); setInterval(() => { if (updAt === 0 || retry) lookUpdate(); }, 6e4);
 
 /* ---------- Progreso y arranque ---------- */
 function drawJobs() { $('#jobs').replaceChildren(...Object.values(st.jobs).map((j) => h('div', { class: 'job' }, h('b', null, j.label), h('span', { class: 'nota' }, j.note), j.total ? h('span', { class: 'fila num' }, `${N(j.done)} de ${N(j.total)}`, h('progress', { max: j.total, value: j.done })) : h('progress'), ['dups', 'undo'].includes(j.name) ? null : btn('Cancelar', () => call('cancel', j.name))))); }
-window.mix.on('job', (j) => { if (!I) return; if (j.end && ['analyze', 'online', 'scan'].includes(j.name)) setTimeout(() => { if (I && st.view === 'limpieza' && st.tab !== 'rep') { st.pick = null; render(true); } }, 900); if (j.end) delete st.jobs[j.name]; else st.jobs[j.name] = j; drawJobs(); if (j.end && refreshLib && st.view === 'biblioteca' && st.tracks.size) refreshLib(); });
+window.mix.on('job', (j) => { if (!I) return; if (j.name === 'update') { if (updStep) updStep(j); return; } if (j.end && ['analyze', 'online', 'scan'].includes(j.name)) setTimeout(() => { if (I && st.view === 'limpieza' && st.tab !== 'rep') { st.pick = null; render(true); } }, 900); if (j.end) delete st.jobs[j.name]; else st.jobs[j.name] = j; drawJobs(); if (j.end && refreshLib && st.view === 'biblioteca' && st.tracks.size) refreshLib(); });
 let lazy = 0;
 window.mix.on('tracks', (l) => { if (!I) return; const was = st.tracks.size; for (const t of l) st.tracks.set(t.id, t); if (!was && st.view === 'biblioteca') { render(); return; } if (!lazy) lazy = setTimeout(() => { lazy = 0; if (I) nav(); if (!I) return; if (st.view === 'biblioteca' && refreshLib) refreshLib(); }, 500); });
 window.mix.on('gone', (ids) => { if (!I) return; if (ids.includes(playing)) closePlayer(); for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(true); });

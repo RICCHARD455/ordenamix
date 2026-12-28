@@ -518,6 +518,8 @@ function edit(ids, m) {
 }
 let found = null;
 async function checkUpdate() { found = await updater.check(); return found ? { ...found } : { latest: true }; }
+// Actualiza sin preguntar nada, en la misma carpeta, y vuelve a abrir la app.
+const UPDATE_ARGS = ['--updated', '/S', '--force-run'];
 async function installUpdate() {
   // Medir y buscar datos se pueden retomar después: se cortan solos para no trabar la actualización.
   busy('scan', 'apply', 'undo', 'copy'); for (const k of ['analyze', 'online']) if (jobs[k]) jobs[k].cancelled = true;
@@ -525,8 +527,9 @@ async function installUpdate() {
   const f = await job('update', 'Bajando la actualización', (prog, stop) => updater.download((a, b) => prog(Math.round(a / 1e6), Math.round(b / 1e6), 'MB'), stop));
   busy('scan', 'apply', 'undo', 'copy', 'dups'); flushAll(); await updater.verify(f.file);
   if (TEST) return { file: f.file };
-  await new Promise((ok, no) => { const c = require('child_process').spawn(f.file, [], { detached: true, stdio: 'ignore' }); c.once('error', () => no(new Error('Windows no dejó abrir el instalador. Bajalo desde la página de la versión.'))); c.once('spawn', () => { c.unref(); ok(); }); });
-  setTimeout(() => app.quit(), 600); return { started: true };
+  await new Promise((ok, no) => { const c = require('child_process').spawn(f.file, UPDATE_ARGS, { detached: true, stdio: 'ignore' }); c.once('error', () => no(new Error('Windows no dejó abrir el instalador. Bajalo desde la página de la versión.'))); c.once('spawn', () => { c.unref(); ok(); }); });
+  // Se cierra sí o sí: con la app abierta, el instalador no puede reemplazar los archivos.
+  setTimeout(() => { lab.close(); lens.close(); app.quit(); setTimeout(() => { flushAll(); app.exit(0); }, 2500); }, 900); return { started: true };
 }
 
 /* ---------- Usuarios ---------- */
