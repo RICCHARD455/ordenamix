@@ -12,6 +12,7 @@ const { Store } = require('./core/store');
 const { DEFAULTS, resolve } = require('./core/classify');
 const { EXTS } = require('./core/tags');
 const { Online } = require('./core/online');
+const charts = require('./core/charts');
 const { GENRES } = require('./core/genres');
 const { norm } = require('./core/names');
 const org = require('./core/organizer');
@@ -241,12 +242,13 @@ function applyCharts() {
     const c = m.get(k) || []; if (JSON.stringify(c) !== JSON.stringify(t.charts || [])) { t.charts = c; touch(t); }
   }
 }
+const songKey = (x) => resolve({ name: '', tag: { artist: x.artist, title: x.title } }, S()).key;
 async function chart(kind, arg) {
-  const rows = (await online.chart(kind, arg)).slice(0, 200);
-  const name = kind === 'apple' ? `Apple Music ${String(arg).toUpperCase()}` : `Deezer ${Number(arg) || 0}`;
-  lib.data.charts[name] = { at: Date.now(), rows }; lib.save(); applyCharts();
-  const own = new Map(); for (const { t, r } of items()) { const k = r.version === 'Extended' ? `${norm(r.main)}|${norm(r.core)}|` : r.key; if (k && !own.has(k)) own.set(k, t.id); }
-  return { name, at: Date.now(), rows: rows.map((x) => ({ ...x, have: own.get(resolve({ name: '', tag: { artist: x.artist, title: x.title } }, S()).key) || '' })) };
+  const c = await charts.chart(online, kind, arg, { key: songKey }); const at = Date.now();
+  for (const p of [...(c.parts || []), c]) lib.data.charts[p.name] = { at, rows: p.rows.slice(0, 200).map(({ pos, artist, title }) => ({ pos, artist, title })) };
+  lib.save(); applyCharts();
+  const mine = new Map(); for (const { t, r } of items()) { const k = r.version === 'Extended' ? `${norm(r.main)}|${norm(r.core)}|` : r.key; if (k && !mine.has(k)) mine.set(k, t.id); }
+  return { name: c.name, at, date: c.date || '', failed: c.failed || [], rows: c.rows.map((x) => ({ ...x, have: mine.get(songKey(x)) || '' })) };
 }
 
 /* ---------- Organizar ---------- */
@@ -542,7 +544,7 @@ const authApi = {
 async function signOut() {
   busy('scan', 'analyze', 'online', 'apply', 'undo', 'copy', 'dups'); await dropSession(); clearTimeout(dirtyTimer); dirtyTimer = null; dirty = new Set(); flushAll(); me = null; cfg = lib = evs = null; secrets = {}; plan = null; dupGroups = []; dupSig = ''; covers.clear(); coverBytes = 0; zooms.clear(); return true;
 }
-const EXT_OK = /^https:\/\/(?:www\.deezer\.com|music\.apple\.com|github\.com|www\.last\.fm|developer\.spotify\.com)\//;
+const EXT_OK = /^https:\/\/(?:www\.deezer\.com|music\.apple\.com|github\.com|www\.last\.fm|developer\.spotify\.com|open\.spotify\.com|www\.youtube\.com)\//;
 
 /* ---------- Puerta entre la ventana y el sistema ---------- */
 const isIds = (x) => x === null || x === undefined || (Array.isArray(x) && x.length <= 200000 && x.every((i) => typeof i === 'string' && /^[0-9a-f]{16}$/.test(i)));
@@ -562,7 +564,7 @@ const api = {
   trash: (ids) => trash(ids || []),
   plan: (o, ids) => makePlan(o || {}, ids || null), apply: (id) => apply(id), history, undo: (id) => undo(String(id)),
   edit: (ids, m) => edit(ids || [], m || {}),
-  chart: (k, a) => chart(k === 'apple' ? 'apple' : 'deezer', String(a)),
+  chart: (k, a) => chart(charts.KINDS.includes(k) ? k : 'todos', String(a)),
   chartList: async (name) => { await djClosed(); const c = own(lib.data.charts, name) && lib.data.charts[name]; if (!c) throw new Error('Actualizá el ranking primero'); const l = items().filter(({ t }) => (t.charts || []).some((x) => x.name === name)).sort((a, b) => a.t.charts.find((x) => x.name === name).pos - b.t.charts.find((x) => x.name === name).pos); if (!l.length) throw new Error('No tenés ninguna de esas canciones'); return exportOnlyChart(name, l.map((x) => x.t.path)); },
   saveMissing: async (name, rows) => { const f = TEST ? { filePath: path.join(TEST, 'faltan.txt') } : await dialog.showSaveDialog(win, { defaultPath: 'Canciones que me faltan.txt', filters: [{ name: 'Texto', extensions: ['txt'] }] }); if (!f.filePath) return false; await fsp.writeFile(f.filePath, '\ufeff' + (Array.isArray(rows) ? rows : []).slice(0, 500).map((r) => str(r, 300)).join('\r\n'), 'utf8'); return true; },
   settings: (p) => { busy('apply', 'undo'); return setSettings(p || {}); }, keys: (k) => setKeys(k || {}),

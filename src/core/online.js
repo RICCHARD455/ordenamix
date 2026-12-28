@@ -5,6 +5,7 @@ const { norm, coreTitle, detectVersion, similar, splitArtists, sameArtist } = re
 const HOSTS = {
   'api.deezer.com': 105, 'itunes.apple.com': 3100, 'rss.marketingtools.apple.com': 500, 'musicbrainz.org': 1100,
   'ws.audioscrobbler.com': 250, 'accounts.spotify.com': 500, 'api.spotify.com': 350, 'api.github.com': 1000,
+  'kworb.net': 300, 'www.shazam.com': 300, 'raw.githubusercontent.com': 300,
 };
 const SAME_YEAR = new Set(['Original', 'Extended', 'Instrumental', 'Acapella']);
 
@@ -14,6 +15,8 @@ class Online {
     this.next = {}; this.down = {}; this.fails = {}; this.cache = new Map(); this.spToken = null;
     this.wait = wait || ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
+
+  text(url, max = 8e6) { return this.json(url, { raw: true, max }); }
 
   async json(url, opt = {}, attempt = 0) {
     const u = new URL(url);
@@ -26,7 +29,7 @@ class Online {
     let res;
     try {
       res = await this.fetch(u.href, { method: opt.method || 'GET', body: opt.body, redirect: 'error', credentials: 'omit',
-        headers: { Accept: 'application/json', 'User-Agent': this.ua, ...(opt.headers || {}) }, signal: AbortSignal.timeout(15000) });
+        headers: { Accept: opt.raw ? '*/*' : 'application/json', 'User-Agent': this.ua, ...(opt.headers || {}) }, signal: AbortSignal.timeout(opt.raw ? 60000 : 15000) });
     } catch (e) { this.fail(u.hostname); throw e; }
     if ((res.status === 429 || res.status === 503 || res.status === 403) && attempt < 3) {
       const ra = Math.min(60, Number(res.headers.get('retry-after')) || 0);
@@ -36,7 +39,8 @@ class Online {
     }
     if (!res.ok) { if (res.status !== 404) this.fail(u.hostname); throw new Error(`${u.hostname} respondió ${res.status}`); }
     const txt = await res.text();
-    if (txt.length > 8e6) throw new Error('Respuesta demasiado grande');
+    if (txt.length > (opt.max || 8e6)) throw new Error('Respuesta demasiado grande');
+    if (opt.raw) { this.fails[u.hostname] = 0; return txt; }
     const data = JSON.parse(txt);
     if (data && data.error && data.error.code === 4 && attempt < 3) { this.next[u.hostname] = Date.now() + 5000; return this.json(url, opt, attempt + 1); }
     this.fails[u.hostname] = 0;
@@ -181,17 +185,6 @@ class Online {
   }
 
   async lookup(r, opt) { const on = await this.quick(r, opt); return on.pend ? this.deep(r, on, opt) : on; }
-
-  async chart(kind, arg) {
-    if (kind === 'apple') {
-      const c = /^[a-z]{2}$/.test(arg) ? arg : 'ar';
-      const d = await this.json(`https://rss.marketingtools.apple.com/api/v2/${c}/music/most-played/100/songs.json`);
-      return ((d.feed && d.feed.results) || []).map((x, i) => ({ pos: i + 1, artist: String(x.artistName), title: String(x.name), year: parseInt(x.releaseDate, 10) || 0,
-        genres: (x.genres || []).map((g) => g.name).filter((g) => !/^m[uú]sic/i.test(g) || / /.test(g)), url: x.url }));
-    }
-    const d = await this.json(`https://api.deezer.com/chart/${Number(arg) || 0}/tracks?limit=100`);
-    return (d.data || []).map((x, i) => ({ pos: i + 1, artist: String(x.artist && x.artist.name), title: String(x.title), year: 0, genres: [], url: x.link }));
-  }
 }
 
 module.exports = { Online, HOSTS };

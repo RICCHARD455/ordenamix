@@ -22,7 +22,7 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 - **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Podés eliminar de a una, las elegidas o todas: siempre pregunta y van a la Papelera.
 - **Tiene usuarios**: cada persona entra con su contraseña y ve su propia biblioteca, eventos y ajustes.
 - **Avisa cuando hay una versión nueva** y la instala si le decís que sí.
-- **Muestra los rankings** por país o género, cuáles ya tenés y cuáles te faltan.
+- **Muestra los rankings** de Spotify, Apple Music, YouTube, Shazam, Billboard, Deezer y Last.fm, sueltos o todos juntos por país, con cuáles ya tenés y cuáles te faltan.
 
 | Programa | Cómo recibe las listas |
 |---|---|
@@ -73,6 +73,7 @@ Igual que con cualquier programa que mueve archivos, hacé una copia de segurida
 - Se deshace desde la organización más nueva hacia la más vieja. Si corregiste el año y la canción tenía la fecha completa, al deshacer vuelve solo el año.
 - Es una versión nueva: todavía hay que probarla con más bibliotecas reales. Si algo falla, abrí un *issue*.
 - La detección de malas descargas es una ayuda, no una sentencia: escuchá la canción antes de borrarla. No descubre un 192 kbps convertido a 320, y en música apagada puede no notar una mala calidad.
+- Los rankings de Spotify y YouTube los publica [kworb.net](https://kworb.net), y el de Billboard, el [archivo de The University of Texas](https://github.com/utdata/rwd-billboard-data). Si esas páginas dejan de actualizarse, la app muestra la fecha del último dato.
 - «Viejas que ya no suenan» usa la popularidad de Deezer, que puede no coincidir con lo que funciona en tu pista.
 - El usuario es de esa PC. Si te olvidás la contraseña y perdiste el código de recuperación, no hay forma de entrar.
 - Los datos de género y año dependen de lo que publica cada servicio.

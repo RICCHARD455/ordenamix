@@ -2,6 +2,8 @@
 
 ## 1.3.2
 
+- Rankings nuevos: Spotify, YouTube, Shazam, Billboard Hot 100 y Last.fm, además de Apple Music y Deezer.
+- «Todos los servicios» junta los rankings de tu país en uno solo y muestra en qué puesto está cada canción en cada uno.
 - El aviso de versión nueva aparece recién cuando el instalador está listo para bajar.
 - Podés actualizar aunque la app esté midiendo o buscando datos: lo que falte se retoma después.
 

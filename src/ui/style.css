@@ -74,7 +74,7 @@ p{margin:0;max-width:70ch}
 
 #main{grid-row:3;min-height:0;min-width:0;overflow:auto;outline:0;display:flex;flex-direction:column;view-transition-name:hoja}
 .cab{padding:20px var(--mx) 16px;display:flex;gap:16px 20px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap}[data-tema=light] .cab{padding-top:10px}
-.cab p{margin-top:5px;color:var(--suave)}
+.cuerpo>.fila{margin:12px 0}.cab p{margin-top:5px;color:var(--suave)}
 .fila{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.junta{flex-wrap:nowrap}.junta input{flex:1}.junta .btn{padding:7px 12px}
 .cuerpo{padding:4px var(--mx) 30px}[data-tema=light] .cuerpo{background:var(--tarjeta);border-radius:var(--rg);margin:0 var(--mx) 20px;padding:24px 26px}
 .btn{border:0;background:var(--sup2);border-radius:var(--rb);padding:9px 16px;font-weight:600;cursor:pointer;white-space:nowrap;color:var(--texto);transition:background .15s,transform .1s}
