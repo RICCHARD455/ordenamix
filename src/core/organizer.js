@@ -21,6 +21,28 @@ const LEVELS = {
   version: { name: 'Versión (original, remix, extended)', of: (r) => r.version },
 };
 
+// Con quién se junta un género cuando hay pocas canciones, del más parecido al menos. Los que no figuran quedan en su carpeta.
+const RELATED = {
+  Blues: ['Rock', 'R&B y Soul'], Metal: ['Rock'], Rock: ['Metal'], 'Country y Folk': ['Rock'], Reggae: ['Rock'], Jazz: ['Blues', 'R&B y Soul'], 'R&B y Soul': ['Disco y Funk', 'Hip-Hop', 'Pop'], 'Disco y Funk': ['R&B y Soul', 'Electrónica'],
+  'Hip-Hop': ['Trap y Urbano'], 'Trap y Urbano': ['Reggaetón', 'Hip-Hop'], Dembow: ['Reggaetón', 'Trap y Urbano'], 'Reggaetón': ['Trap y Urbano'], Salsa: ['Merengue', 'Bachata', 'Latino'], Bachata: ['Salsa', 'Merengue', 'Latino'], Merengue: ['Salsa', 'Bachata', 'Latino'],
+  Latino: ['Pop', 'Reggaetón'], 'Regional mexicano': ['Latino'], 'Flamenco y Rumba': ['Latino'], 'Música brasileña': ['Latino'], Tango: ['Folklore'], Vals: ['Clásica'], 'Baladas y Románticas': ['Pop', 'Latino'], Pop: ['Latino', 'Rock'], Africana: ['Música del mundo'], 'Asiática': ['Música del mundo'],
+};
+
+/** Género y subgénero de CARPETA de cada canción. Lo que dice la canción no cambia. */
+function generalize(items, o) {
+  const join = o.join || {}; const few = o.few || 0; const size = new Map(); const add = (m, k, n = 1) => m.set(k, (m.get(k) || 0) + n);
+  const hand = (g) => (Object.hasOwn(join, g) ? join[g] : g);
+  for (const { r } of items) if (r.genre) add(size, hand(r.genre));
+  // Solo va con uno que tenga música suficiente para quedar con carpeta propia: así no se encadenan uniones raras.
+  const to = new Map(); const joined = [];
+  for (const [g, n] of size) { if (n >= few) continue; const x = (RELATED[g] || []).find((q) => (size.get(q) || 0) >= few); if (x) { to.set(g, x); joined.push({ from: g, to: x, n }); } }
+  const end = (g) => to.get(g) || g;
+  const out = new Map(); const subs = new Map(); const key = (x) => `${x.genre}\u0001${x.sub}`;
+  for (const { t, r } of items) { const g = r.genre && hand(r.genre); const e = g && end(g); const x = { genre: e, sub: e === r.genre ? r.sub : e === g ? r.genre : '' }; out.set(t.id, x); if (x.sub) add(subs, key(x)); }
+  let loose = 0; for (const x of out.values()) if (x.sub && subs.get(key(x)) < few) { x.sub = ''; loose++; }
+  return { of: out, joined: joined.sort((a, b) => b.n - a.n), loose };
+}
+
 function matchesRule(r, c) {
   const inR = (v, a, b) => (!a && !b) || (v && (!a || v >= a) && (!b || v <= b));
   if (c.genres && c.genres.length && !c.genres.includes(r.genre) && !c.genres.includes(r.sub)) return false;
@@ -32,7 +54,7 @@ function matchesRule(r, c) {
   return !!((c.genres && c.genres.length) || c.yearFrom || c.yearTo || c.energyFrom || c.energyTo || c.bpmFrom || c.bpmTo || c.artist || c.version || c.charts);
 }
 
-function foldersFor(t, r, o) {
+function foldersFor(t, r, o, gen) {
   const custom = o.custom || [];
   const manual = t.man && t.man.folder && custom.find((c) => c.id === t.man.folder);
   const c = manual || custom.find((x) => matchesRule(r, x));
@@ -41,7 +63,7 @@ function foldersFor(t, r, o) {
   let levels = o.levels;
   if (r.epoch.id === 'new' && o.newApart) { out.push(r.epoch.name); levels = levels.filter((l) => l !== 'epoch'); }
   if (r.epoch.id === 'classic' && o.classicApart) { out.push(r.epoch.name); levels = levels.filter((l) => l !== 'epoch'); }
-  for (const l of levels) { const v = LEVELS[l] && LEVELS[l].of(r); if (v) out.push(v); }
+  for (const l of levels) { const v = LEVELS[l] && LEVELS[l].of(gen ? { ...r, ...gen } : r); if (v) out.push(v); }
   return out;
 }
 
@@ -59,12 +81,13 @@ function buildPlan(items, o, groups = []) {
       for (const id of ids) if (o.dupMode === 'all' || id !== best) dup.set(id, folder);
     }
   }
+  const gen = generalize(items.filter((x) => !dup.has(x.t.id)), o);
   const used = new Set();
   const ops = [];
   let bytes = 0;
   for (const { t, r } of items) {
     const isDup = dup.has(t.id);
-    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)] : foldersFor(t, r, o)).map((f) => safeName(f, 90));
+    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)] : foldersFor(t, r, o, gen.of.get(t.id))).map((f) => safeName(f, 90));
     const ext = path.extname(t.path);
     const base = o.rename && r.title && !isDup ? safeName((r.artist ? `${r.artist} - ` : '') + r.title, 120) : safeName(path.basename(t.path, ext), 150);
     const dir = o.mode === 'lists' ? '' : path.join(o.dest, ...folders);
@@ -86,7 +109,7 @@ function buildPlan(items, o, groups = []) {
     ops.push({ id: t.id, from: t.path, to, folders, dup: isDup, same, already, patch, size: t.size });
     if (!same) bytes += t.size || 0;
   }
-  return { ops, bytes, dups: dup.size };
+  return { ops, bytes, dups: dup.size, joined: o.levels.includes('genre') ? gen.joined : [], loose: o.levels.includes('sub') ? gen.loose : 0 };
 }
 
 function summarize(plan) {
@@ -202,4 +225,4 @@ async function undo(journal, { writeTags, trash, onProgress = () => {} }) {
   return res;
 }
 
-module.exports = { LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };
+module.exports = { RELATED, generalize, LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };

@@ -16,7 +16,8 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 - **Busca el año de estreno, el género y el subgénero** en Deezer, Apple Music y MusicBrainz. Con tu propia clave también usa Last.fm y Spotify.
 - **Arma las carpetas como vos quieras**: género, subgénero, año, década, época, intensidad, velocidad, artista o versión, en el orden que elijas. También podés crear carpetas propias con reglas o llenarlas a mano.
 - **Separa la música nueva y los clásicos**. Vos decidís cuántos años cuentan como nuevo o clásico.
-- **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. Las junta en `_Repetidas / Artista - Canción` para que las revises.
+- **Generaliza los géneros** si querés: solo el principal o con subgéneros, y los que tienen pocas canciones van con uno parecido.
+- **Encuentra repetidas** por archivo, por nombre y por cómo suenan, aunque tengan otro nombre o calidad. La mejor copia queda en su género y las que sobran van a `_Repetidas / Artista - Canción` para que las revises.
 - **Escribe la intensidad en el comentario** de la canción, para verla y ordenarla dentro del programa de DJ. No toca tus cues.
 - **Arma la música de cada evento**: elegís fecha, géneros y momentos (recepción, vals, tandas, cierre), te propone las canciones y las pasa a tu programa como una lista con el nombre del evento. También las copia a un pendrive. La noche entera se ve en una sola onda, con el color de cada intensidad.
 - **Limpia tu música**: encuentra canciones dañadas, cortadas o de mala calidad, incluso las que dicen 320 kbps y suenan peor, y las viejas que ya casi no se escuchan. Podés eliminar de a una, las elegidas o todas: siempre pregunta y van a la Papelera.
@@ -43,13 +44,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.5.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.6.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.5.0.exe --repo RICCHARD455/ordenamix
+gh attestation verify .\OrdenaMix-Instalador-1.6.0.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música

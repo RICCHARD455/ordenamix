@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.6.0
+
+- Organizar tiene una sección Géneros: solo el género principal, o género y adentro subgénero.
+- Los géneros y subgéneros con pocas canciones se pueden generalizar: dos temas de blues van con el rock, por ejemplo. Vos elegís desde cuántas.
+- Podés unir géneros a tu gusto. En la canción se conserva su género original.
+- La vista previa aclara qué hay en «_Repetidas»: las que sobran, o todas las copias.
+
 ## 1.5.0
 
 - Una sola barra: el logo, el menú y los botones de minimizar, maximizar y cerrar quedan integrados en la app. La ventana se mueve arrastrando esa barra.

@@ -263,9 +263,10 @@ async function chart(kind, arg) {
 /* ---------- Organizar ---------- */
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 function cleanOptions(o) {
+  const known_ = new Set(GENRES.map((g) => g.name)); const join = {}; for (const [a, b] of Object.entries(o.join && typeof o.join === 'object' ? o.join : {}).slice(0, 60)) if (a !== b && known_.has(a) && known_.has(b)) join[a] = b;
   const lv = Object.keys(org.LEVELS);
   return { mode: ['copy', 'move', 'lists'].includes(o.mode) ? o.mode : 'copy', levels: (Array.isArray(o.levels) ? o.levels : []).filter((l, i, a) => lv.includes(l) && a.indexOf(l) === i).slice(0, 5),
-    newApart: !!o.newApart, classicApart: !!o.classicApart, dupMode: ['best', 'all', 'off'].includes(o.dupMode) ? o.dupMode : 'best', rename: !!o.rename, lists: !!o.lists,
+    newApart: !!o.newApart, classicApart: !!o.classicApart, dupMode: ['best', 'all', 'off'].includes(o.dupMode) ? o.dupMode : 'best', rename: !!o.rename, lists: !!o.lists, few: [3, 5, 10, 20].includes(o.few) ? o.few : 0, join,
     write: { energy: !!(o.write && o.write.energy), genre: !!(o.write && o.write.genre), year: !!(o.write && o.write.year), bpm: !!(o.write && o.write.bpm), names: !!(o.write && o.write.names) } };
 }
 async function makePlan(opt, ids) {
@@ -286,7 +287,7 @@ async function makePlan(opt, ids) {
   let free = null; if (o.mode !== 'lists') { let d = o.dest; while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d); try { const s = await fsp.statfs(d); free = s.bavail * s.bsize; } catch { /* sin dato */ } }
   plan = { id: newId(), pl, o };
   const byId = T();
-  return { id: plan.id, tree: org.summarize(pl), total: pl.ops.length, changes: pl.ops.filter((x) => !x.same).length, already: pl.ops.filter((x) => x.already).length, tagged: pl.ops.filter((x) => Object.keys(x.patch).length).length, dups: pl.dups,
+  return { id: plan.id, tree: org.summarize(pl), total: pl.ops.length, changes: pl.ops.filter((x) => !x.same).length, already: pl.ops.filter((x) => x.already).length, tagged: pl.ops.filter((x) => Object.keys(x.patch).length).length, dups: pl.dups, dupMode: o.dupMode, joined: pl.joined, loose: pl.loose, few: o.few,
     bytes: pl.bytes, free, mode: o.mode, dest: o.dest, noGenre: list.filter((x) => !x.r.genre).length, noYear: list.filter((x) => !x.r.year).length, noEnergy: list.filter((x) => !x.r.energy).length,
     sample: pl.ops.slice(0, 4000).map((x) => ({ id: x.id, folders: x.folders, file: path.basename(x.to), from: byId[x.id].name })) };
 }
