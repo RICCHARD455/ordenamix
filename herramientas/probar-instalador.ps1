@@ -36,4 +36,11 @@ $h = (Get-Process OrdenaMix | Where-Object MainWindowTitle | Select-Object -Firs
 [V]::ShowWindow($h, 3) | Out-Null; [V]::SetForegroundWindow($h) | Out-Null; Start-Sleep 3
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
 [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size); $img.Save("$PWD/ventana.png")
+# Barra integrada: arriba a la derecha tienen que verse los tres botones, sobre el fondo de la app y sin franja de título.
+$lum = { param($x, $y) $c = $img.GetPixel($x, $y); 0.3 * $c.R + 0.59 * $c.G + 0.11 * $c.B }
+$dib = foreach ($k in 3, 2, 1) { $x0 = $b.Width - 46 * $k; $n = 0; for ($x = $x0 + 12; $x -lt $x0 + 34; $x++) { for ($y = 14; $y -lt 38; $y++) { if ((& $lum $x $y) -gt 150) { $n++ } } }; $n }
+$franja = & $lum ([int]($b.Width / 2)) 3
+Write-Host "Pantalla $($b.Width)x$($b.Height). Botones (minimizar, maximizar, cerrar), puntos claros: $($dib -join ', '). Franja de arriba, brillo: $([int]$franja)"
+if (@($dib | Where-Object { $_ -lt 6 }).Count) { throw 'Falta algún botón de la ventana' }
+if ($franja -gt 90) { throw 'Sigue la barra de título de Windows' }
 Get-Process OrdenaMix | Stop-Process -Force
