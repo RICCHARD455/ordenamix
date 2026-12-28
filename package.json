@@ -1,6 +1,6 @@
 {
   "name": "ordenamix",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Ordena la música de un DJ por género, año e intensidad, separa las repetidas y arma las listas para Serato y otros programas.",
   "main": "src/main.js",
   "scripts": {

@@ -30,4 +30,10 @@ for ($i = 0; $i -lt 90; $i++) {
 Write-Host "Versión: $v. Volvió a abrir: $(@($run).Count) procesos. Tardó $([int]((Get-Date) - $t).TotalSeconds) s"
 if (-not $ok) { throw 'La actualización no terminó' }
 Start-Sleep 5; if (-not @(Get-Process OrdenaMix -ErrorAction SilentlyContinue).Count) { throw 'La app se cerró sola' }
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type 'using System;using System.Runtime.InteropServices;public class V{[DllImport("user32.dll")]public static extern bool ShowWindow(IntPtr h,int n);[DllImport("user32.dll")]public static extern bool SetForegroundWindow(IntPtr h);}'
+$h = (Get-Process OrdenaMix | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowHandle
+[V]::ShowWindow($h, 3) | Out-Null; [V]::SetForegroundWindow($h) | Out-Null; Start-Sleep 3
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+[System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size); $img.Save("$PWD/ventana.png")
 Get-Process OrdenaMix | Stop-Process -Force

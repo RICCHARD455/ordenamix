@@ -1,7 +1,8 @@
 # Cambios
 
-## 1.4.1
+## 1.5.0
 
+- Una sola barra: el logo, el menú y los botones de minimizar, maximizar y cerrar quedan integrados en la app. La ventana se mueve arrastrando esa barra.
 - Actualizar es un solo toque: el cartel muestra cuánto falta, la app se cierra, se instala sola y vuelve a abrirse. Ya no hay que completar el instalador a mano.
 
 ## 1.4.0

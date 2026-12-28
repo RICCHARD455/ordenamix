@@ -534,7 +534,10 @@ async function installUpdate() {
 
 /* ---------- Usuarios ---------- */
 const flushAll = () => { try { cfg && cfg.flush(); lib && lib.flush(); evs && evs.flush(); } catch { /* nada */ } };
+// La barra de Windows va dentro de la app. Los botones siguen siendo los del sistema: conservan las guías de ventanas y la accesibilidad.
+const barLook = () => ({ color: '#00000000', symbolColor: nativeTheme.shouldUseDarkColors ? '#f6f7f9' : '#0d1430', height: 51 });
 const themeNow = (t) => { nativeTheme.themeSource = t === 'auto' ? 'system' : t === 'light' ? 'light' : 'dark'; };
+nativeTheme.on('updated', () => { try { if (win && !win.isDestroyed()) win.setTitleBarOverlay(barLook()); } catch { /* sistema sin botones integrados */ } });
 const sessFile = () => path.join(BASE(), 'sesion.bin'); let token = '';
 async function openProfile(a) {
   me = a; await fsp.mkdir(D(), { recursive: true });
@@ -684,7 +687,7 @@ app.whenReady().then(async () => {
   Promise.resolve().then(() => updater.clean()).catch(() => {});
   themeNow(auth.store.data.theme); await resumeSession();
   Menu.setApplicationMenu(null);
-  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0b0e' : '#e6eaf2', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
+  win = new BrowserWindow({ width: 1320, height: 860, minWidth: 980, minHeight: 640, show: false, backgroundColor: nativeTheme.shouldUseDarkColors ? '#0a0b0e' : '#e6eaf2', title: 'OrdenaMix', icon: path.join(__dirname, 'ui', 'icon.png'), titleBarStyle: 'hidden', titleBarOverlay: barLook(), webPreferences: { preload: path.join(__dirname, 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, devTools: !app.isPackaged, spellcheck: false } });
   win.once('ready-to-show', () => win.show());
   win.on('close', (e) => {
     if (jobs.apply || jobs.undo || jobs.copy || jobs.trash) { e.preventDefault(); dialog.showMessageBox(win, { type: 'info', message: 'Todavía estoy moviendo o copiando archivos', detail: 'Esperá a que termine o tocá Cancelar en la barra de progreso.', buttons: ['Entendido'], noLink: true }); }
