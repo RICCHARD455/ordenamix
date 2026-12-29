@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.7.1
+
+- Mover a otra carpeta: en Biblioteca elegís una o varias canciones y las mandás a cualquier carpeta, las veces que quieras. Tus crates de Serato las siguen y se puede deshacer.
+- «Mandar a una carpeta» ahora se llama «Reservar carpeta», porque no movía nada hasta que usabas Organizar.
+- Si en Organizar no hay nada para mover, la app explica por qué y te deja volver a ubicar lo que ya estaba en tus carpetas.
+- Si movés canciones con el Explorador de Windows, la app las reconoce en su lugar nuevo y no hace falta medirlas de nuevo.
+
 ## 1.7.0
 
 - Crates de Serato: si moviste música con la app, tus propios crates vuelven a encontrar las canciones. Está en Historial, con «Reconectar mis crates», y guarda un respaldo antes. De ahora en más se hace solo cada vez que movés o deshacés.

@@ -97,21 +97,27 @@ async function walk(dir, out, stop) {
     if (stop()) return;
     const p = path.join(dir, e.name);
     if (e.isSymbolicLink()) continue;
-    if (e.isDirectory()) { if (!SKIP_DIR.test(e.name) && !(S().dest && lower(p) === lower(S().dest) && !S().folders.some((f) => lower(f) === lower(p)))) await walk(p, out, stop); } else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase()) && !e.name.startsWith('.')) out.push(p);
+    if (e.isDirectory()) { if (!SKIP_DIR.test(e.name) && !(skipDest && lower(p) === skipDest)) await walk(p, out, stop); } else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase()) && !e.name.startsWith('.')) out.push(p);
   }
 }
+let skipDest = ''; // la carpeta de destino tiene copias: no se vuelve a leer, salvo que la música se haya movido ahí
 const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
+  const d = S().dest; skipDest = d && !S().folders.some((f) => lower(f) === lower(d)) && !Object.values(T()).some((t) => inside(t.path, d)) ? lower(d) : '';
   const files = []; const reached = [];
   for (const f of S().folders) { if (fs.existsSync(f)) reached.push(f); await walk(f, files, stop); prog(0, 0, `${files.length} archivos encontrados`); }
   if (stop()) return { added: 0, total: Object.keys(T()).length };
   const uniq = [...new Map(files.map((f) => [f.toLowerCase(), f])).values()];
   const byPath = new Map(Object.values(T()).map((t) => [t.path.toLowerCase(), t]));
-  const seen = new Set(); const todo = [];
+  const seen = new Set(); const todo = []; const there = new Set(uniq.map((f) => f.toLowerCase()));
+  // Movida por fuera de la app: mismo nombre y tamaño, y ya no está donde estaba. Conserva lo medido y los datos.
+  const lostBy = new Map(); for (const t of Object.values(T())) if (!there.has(t.path.toLowerCase()) && !fs.existsSync(t.path)) { const k = `${t.name.toLowerCase()}|${t.size}`; (lostBy.get(k) || lostBy.set(k, []).get(k)).push(t); }
   for (const p of uniq) {
     let st; try { st = await fsp.stat(p); } catch { continue; }
     const k = p.toLowerCase(); seen.add(k);
     const t = byPath.get(k);
     if (t && t.size === st.size && Math.abs(t.mtime - st.mtimeMs) < 2000) { if (t.missing) { delete t.missing; touch(t); } continue; }
+    const was = !t && lostBy.get(`${path.basename(p).toLowerCase()}|${st.size}`);
+    if (was && was.length === 1) { const m = was[0]; was.length = 0; m.path = p; m.mtime = st.mtimeMs; m.name = path.basename(p); delete m.missing; touch(m); continue; }
     todo.push({ p, st, t });
   }
   let added = 0;
@@ -334,6 +340,25 @@ async function apply(id) {
     lib.flush(); send('settings', pub());
     const linked = o.mode === 'move' && res.results.some((x) => x.moved) ? followCrates(o) : null;
     return { linked, done: res.done, skipped: res.skipped, errors: res.errors.slice(0, 200), nErrors: res.errors.length, cancelled: res.cancelled, lists, mode: o.mode, dest: o.dest, journal: jid };
+  });
+}
+/* Mover canciones elegidas a mano, las veces que haga falta. */
+async function moveTo(ids, to) {
+  busy('scan', 'analyze', 'online', 'apply', 'undo');
+  let dir = ''; const f = S().tree.find((x) => x.id === to);
+  if (f && S().treeRoot) dir = path.join(S().treeRoot, ...f.path);
+  else if (to === 'otra') { const r = TEST ? { filePaths: [path.join(TEST, 'otra')] } : await dialog.showOpenDialog(win, { title: 'Elegí a qué carpeta mover las canciones', properties: ['openDirectory', 'createDirectory'] }); dir = (r.filePaths && r.filePaths[0]) || ''; if (!dir) return null; }
+  if (!dir) throw new Error('Elegí una carpeta');
+  const win_ = process.env.SystemRoot; if (win_ && inside(dir, win_)) throw new Error('No se puede mover música dentro de la carpeta de Windows');
+  await djClosed();
+  const pl = org.movePlan(items(ids).map((x) => x.t), dir, (p) => fs.existsSync(p)); if (!pl.ops.length) throw new Error('Esas canciones ya no están en su carpeta. Tocá «Volver a leer» en la Biblioteca');
+  if (pl.ops.every((x) => x.same)) throw new Error('Ya están en esa carpeta');
+  plan = null; const jid = new Date().toISOString().replace(/[:.]/g, '-'); const jf = path.join(D(), 'historial', jid + '.jsonl'); await fsp.mkdir(path.dirname(jf), { recursive: true });
+  return job('apply', 'Moviendo canciones', async (prog, stop) => {
+    const res = await org.execute(pl, { mode: 'move', dest: dir }, { journal: jf, writeTags: async () => {}, onProgress: (a, b, p) => prog(a, b, path.basename(p)), cancelled: stop });
+    for (const x of res.results) { const t = T()[x.id]; if (!t || !x.moved) continue; t.path = x.path; t.name = path.basename(x.path); await refresh(t); touch(t); }
+    const n = res.results.filter((x) => x.moved).length; if (n && !S().folders.some((x) => inside(dir, x))) { S().folders.push(dir); cfg.save(); }
+    lib.flush(); send('settings', pub()); return { moved: n, dest: dir, errors: res.errors.slice(0, 50), linked: n ? followCrates() : null };
   });
 }
 /* Crates de Serato: que sigan a las canciones que cambiaron de carpeta. */
@@ -597,6 +622,8 @@ const api = {
   addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
   removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; dropWaves(t); } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
   pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
+  look: () => pub(),
+  moveTo: (ids, to) => moveTo(ids || [], String(to)),
   cratesLook: () => { busy('apply', 'undo'); return crates(true); },
   cratesFix: async () => { busy('apply', 'undo', 'scan'); await djClosed(); return crates(false); },
   cratesBack: async () => { busy('apply', 'undo', 'scan'); await djClosed(); const l = baks(); if (!l.length) throw new Error('No hay ningún respaldo'); const d = path.join(bakDir(), l[l.length - 1]); const n = restore(d); fs.renameSync(path.join(d, 'indice.json'), path.join(d, 'usado.json')); return n; },
@@ -651,7 +678,7 @@ ipcMain.handle('api', async (e, name, ...args) => {
   if (Object.hasOwn(authApi, name)) { try { return { ok: await authApi[name](...args) }; } catch (err) { return { error: String((err && err.message) || err) }; } }
   if (!me) return { error: 'Iniciá sesión para seguir' };
   if (!Object.hasOwn(api, name)) return { error: 'Función desconocida' };
-  if (['analyze', 'online', 'trash', 'edit', 'notDup', 'trashPicked', 'keepSong'].includes(name) && !isIds(args[0])) return { error: 'Datos inválidos' };
+  if (['analyze', 'online', 'trash', 'edit', 'moveTo', 'notDup', 'trashPicked', 'keepSong'].includes(name) && !isIds(args[0])) return { error: 'Datos inválidos' };
   if (name === 'plan' && !isIds(args[1])) return { error: 'Datos inválidos' };
   try { return { ok: await api[name](...args) }; } catch (err) { return { error: String((err && err.message) || err) }; }
 });

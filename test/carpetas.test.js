@@ -52,3 +52,9 @@ test('repetidas: solo es segura si coincide el audio completo; lo demás se revi
   assert.deepEqual(await run([x('a', 'k'), x('b', '')]), [[false, 'ab']]); assert.deepEqual(await run([x('a', 'k'), x('b', 'otra')]), [[false, 'ab']]); assert.deepEqual(await run([x('a', 'k'), x('c', 'otra')]), []);
   assert.deepEqual((await run([x('a', 'k'), x('b', 'k'), x('e', 'k')], { ignored: new Set(['a~e']) })).filter((g) => g[0]), [[true, 'ab']]); // no encadena
 });
+test('mover a mano: no pisa archivos y se puede repetir', async () => {
+  const T = tmp(); const p = (x) => path.join(T, x); for (const f of ['a/x.mp3', 'b/x.mp3', 'n/x.mp3']) { fs.mkdirSync(path.dirname(p(f)), { recursive: true }); fs.writeFileSync(p(f), f); }
+  const go = async (l, d) => { const pl = O.movePlan(l, p(d), fs.existsSync); const r = await O.execute(pl, { mode: 'move', dest: p(d) }, { journal: p('h.jsonl'), writeTags: async () => {} }); assert.equal(r.errors.length, 0); return r.results.map((x) => ({ id: x.id, path: x.path })); };
+  let l = await go([{ id: '1', path: p('a/x.mp3') }, { id: '2', path: p('b/x.mp3') }], 'n'); assert.deepEqual(l.map((x) => path.basename(x.path)), ['x (2).mp3', 'x (3).mp3']); l = await go(l, 'otra'); l = await go(l, 'a');
+  assert.deepEqual(l.map((x) => fs.readFileSync(x.path, 'utf8')), ['a/x.mp3', 'b/x.mp3']); assert.equal(fs.readFileSync(p('n/x.mp3'), 'utf8'), 'n/x.mp3'); assert.equal(O.movePlan(l, p('a'), fs.existsSync).ops.every((x) => x.same), true); fs.rmSync(T, { recursive: true });
+});

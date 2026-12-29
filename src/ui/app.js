@@ -135,7 +135,7 @@ function vLibrary(m) {
   function bar() {
     rev.hidden = st.energy !== 7 || !rows.length || st.sel.size > 0; if (!rev.hidden) rev.replaceChildren(h('b', null, `${pl(rows.length, 'canción', 'canciones')} para revisar. Escuchalas antes de borrarlas.`), btn('Elegir todas', () => { rows.forEach((t) => st.sel.add(t.id)); bar(); drawRows(true); }), btn(`Eliminar todas (${N(rows.length)})`, () => erase(rows.map((t) => t.id), 'any')));
     const n = st.sel.size; acc.hidden = !n; all.checked = n > 0 && n >= rows.length; const ids = () => [...st.sel];
-    acc.replaceChildren(...[h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mandar a una carpeta', () => folderDialog(ids())), st.events.length ? btn('Sumar a un evento', () => toEventDialog(ids())) : null, btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, n < rows.length ? btn(`Elegir todas (${N(rows.length)})`, () => { rows.forEach((t) => st.sel.add(t.id)); bar(); drawRows(true); }) : null, btn(n === 1 ? 'Eliminar' : `Eliminar elegidas (${N(n)})`, () => erase(ids(), 'any')), btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); })].filter(Boolean));
+    acc.replaceChildren(...[h('b', null, pl(n, 'canción elegida', 'canciones elegidas')), btn('Editar datos', () => editDialog(ids())), btn('Mover a otra carpeta', () => moveDialog(ids())), btn('Reservar carpeta', () => folderDialog(ids())), st.events.length ? btn('Sumar a un evento', () => toEventDialog(ids())) : null, btn('Buscar de nuevo', () => runOnline(ids(), true)), btn('Medir de nuevo', () => runAnalyze(ids(), true)), n === 1 ? btn('Ver en el Explorador', () => call('show', ids()[0])) : null, n < rows.length ? btn(`Elegir todas (${N(rows.length)})`, () => { rows.forEach((t) => st.sel.add(t.id)); bar(); drawRows(true); }) : null, btn(n === 1 ? 'Eliminar' : `Eliminar elegidas (${N(n)})`, () => erase(ids(), 'any')), btn('Soltar selección', () => { st.sel.clear(); bar(); drawRows(true); })].filter(Boolean));
   }
   function upd() {
     const base = filtered(true); const cnt = [0, 0, 0, 0, 0, 0, 0, 0]; base.forEach((t) => { cnt[level(t)]++; });
@@ -256,12 +256,20 @@ function editDialog(ids) {
     if (Object.keys(p).length) await call('edit', ids, p);
   });
 }
+// Mueve los archivos ahora mismo. Se puede repetir las veces que haga falta.
+function moveDialog(ids) {
+  const s = I.settings; const l = s.treeRoot ? s.tree : []; const sel = h('select', null, l.map((f) => h('option', { value: f.id }, f.path.join(' / '))), h('option', { value: 'otra' }, 'Otra carpeta de la PC…'));
+  dialog(`Mover ${pl(ids.length, 'canción', 'canciones')}`, h('div', null, h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'A qué carpeta', sel)), h('p', { class: 'suave' }, `Se mueven los archivos ahora. ${s.djApp === 'serato' ? 'Tus crates de Serato se corrigen solos: tenelo cerrado. ' : ''}Se puede deshacer desde Historial.`)), 'Mover', async () => {
+    const r = await call('moveTo', ids, sel.value); if (!r) return; I.settings = (await call('look')) || I.settings; st.sel.clear(); st.plan = null;
+    toast(`${pl(r.moved, 'canción movida', 'canciones movidas')} a ${r.dest}.${r.linked ? ` ${linkText(r.linked)}` : ''}${r.errors.length ? ` ${pl(r.errors.length, 'no se pudo mover', 'no se pudieron mover')}: ${r.errors[0].error}` : ''}`, r.errors.length > 0 || !!(r.linked && r.linked.failed)); if (st.view === 'biblioteca') render();
+  });
+}
 function folderDialog(ids) {
   const s = h('select', null, h('option', { value: '' }, 'La que corresponda (automático)'), I.settings.custom.map((c) => h('option', { value: c.id }, c.name))); const n = h('input', { type: 'text', placeholder: 'Por ejemplo: Entrada de quinceañera', maxlength: 80 });
-  dialog('Mandar a una carpeta', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Carpeta', s), h('label', { class: 'ancho' }, 'O creá una nueva', n)), 'Asignar carpeta', async () => {
+  dialog('Reservar carpeta para cuando organices', h('div', { class: 'campos' }, h('label', { class: 'ancho' }, 'Carpeta', s), h('label', { class: 'ancho' }, 'O creá una nueva', n)), 'Asignar carpeta', async () => {
     let id = s.value; const name = n.value.trim();
     if (name) { I.settings = await call('settings', { custom: [...I.settings.custom, { name }] }); id = I.settings.custom[I.settings.custom.length - 1].id; }
-    await call('edit', ids, { folder: id }); toast('Asignadas. Van a ir ahí cuando organices.');
+    await call('edit', ids, { folder: id }); toast('Reservadas. Todavía no se movieron: van a ir ahí cuando uses Organizar.');
   });
 }
 function ruleDialog(c, done) {
@@ -360,6 +368,7 @@ function drawPlan(el, o) {
     if (d.open) fill(); d.addEventListener('toggle', () => { if (d.open) fill(); }); return d;
   };
   add(el, h('h2', null, 'Vista previa'), h('div', { class: 'resumen' }, box(N(n), p.mode === 'lists' ? 'canciones en listas' : `canciones para ${verb.toLowerCase()}`), p.mode === 'copy' ? box(size(p.bytes), p.free !== null ? `de ${size(p.free)} libres` : 'a copiar') : null, p.dups ? box(N(p.dups), 'repetidas apartadas') : null, p.tagged ? box(N(p.tagged), 'con datos escritos') : null, p.already ? box(N(p.already), 'ya estaban copiadas') : null, p.kept ? box(N(p.kept), 'quedan donde las pusiste') : null),
+    !n && p.mode !== 'lists' ? h('div', { class: 'aviso' }, h('p', null, 'No hay nada para mover: con estas opciones, todas ya están en su lugar.'), h('p', null, p.kept && o.keep ? 'Las que ya están en una de tus carpetas no se mueven. Podés cambiar eso acá, o elegir canciones en Biblioteca y tocar «Mover a otra carpeta».' : 'Para llevarlas a otro lado, cambiá el destino o las carpetas. También podés elegir canciones en Biblioteca y tocar «Mover a otra carpeta».'), p.kept && o.keep ? btn('Volver a ubicar también esas', () => { o.keep = false; guard(async () => { st.plan = await call('plan', o, null); render(); }); }) : null) : null,
     nospace ? h('p', { class: 'aviso malo' }, 'No entra en el disco de destino. Elegí otro disco, o la opción de mover.') : null,
     p.noGenre + p.noYear + p.noEnergy > 0 ? h('p', { class: 'aviso' }, `Hay canciones con datos sin completar: ${[p.noGenre && `${N(p.noGenre)} sin género`, p.noYear && `${N(p.noYear)} sin año`, p.noEnergy && `${N(p.noEnergy)} sin medir`].filter(Boolean).join(', ')}. Van a quedar en carpetas «Sin género», «Sin año» o «Sin analizar».`) : null,
     p.joined.length || p.loose ? h('p', { class: 'aviso' }, [p.joined.length ? `Se juntaron por tener pocas canciones: ${p.joined.slice(0, 8).map((j) => `${j.from} con ${j.to}`).join(', ')}${p.joined.length > 8 ? ` y ${p.joined.length - 8} más` : ''}.` : '', p.loose ? `${pl(p.loose, 'canción de un subgénero chico queda suelta', 'canciones de subgéneros chicos quedan sueltas')} en la carpeta de su género.` : ''].filter(Boolean).join(' ')) : null,

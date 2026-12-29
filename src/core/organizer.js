@@ -118,6 +118,16 @@ function buildPlan(items, o, groups = []) {
   return { ops, bytes, dups: dup.size, kept: stay.size, joined: !own && o.levels.includes('genre') ? gen.joined : [], loose: !own && o.levels.includes('sub') ? gen.loose : 0 };
 }
 
+/** Mover canciones puntuales a una carpeta, sin tocar sus datos. */
+function movePlan(tracks, dir, exists) {
+  const used = new Set();
+  return { ops: tracks.map((t) => {
+    const ext = path.extname(t.path); const base = path.basename(t.path, ext); const from = path.resolve(t.path).toLowerCase(); let to;
+    for (let i = 1; ; i++) { to = path.join(dir, `${base}${i > 1 ? ` (${i})` : ''}${ext}`); const k = path.resolve(to).toLowerCase(); if (!used.has(k) && (k === from || !exists(to))) break; }
+    used.add(path.resolve(to).toLowerCase()); return { id: t.id, from: t.path, to, folders: [], same: path.resolve(to).toLowerCase() === from, patch: {} };
+  }) };
+}
+
 function summarize(plan) {
   const root = { name: '', n: 0, kids: {} };
   for (const op of plan.ops) {
@@ -231,4 +241,4 @@ async function undo(journal, { writeTags, trash, onProgress = () => {} }) {
   return res;
 }
 
-module.exports = { RELATED, generalize, LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };
+module.exports = { movePlan, RELATED, generalize, LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };
