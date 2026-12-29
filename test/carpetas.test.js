@@ -13,7 +13,7 @@ test('mis carpetas: cada canción va a la que corresponde por el nombre de la ca
   assert.equal(at(song('Salsa', 1990)), '_Otros/Salsa'); assert.equal(at(song('Cumbia', 0)), 'CUMBIA'); assert.ok(!tree().some((f) => f.path[0] === '_Repetidas')); assert.equal(M.hasRule(tree().find((f) => f.path[0] === 'ENTRADA XV')), false);
 });
 test('mis carpetas: años que faltan y clásicos a gusto de cada uno', () => {
-  assert.equal(at(song('Cumbia', 2026)), 'CUMBIA/2026'); assert.equal(at(song('Electrónica', 2026, 'Tech House')), 'ELECTRONICA/TECH HOUSE 2026'); assert.equal(at(song('Cumbia', 2026), { grow: false }), 'CUMBIA'); assert.equal(at(song('Cuarteto', 2015)), 'CUARTETO/CUARTETO CLASICO');
+  assert.equal(at(song('Cumbia', 2026)), 'CUMBIA/2026'); assert.equal(at(song('Electrónica', 2026, 'Tech House')), 'ELECTRONICA/TECH HOUSE 2026'); assert.equal(at(song('Cumbia', 2026), { grow: false }), 'CUMBIA'); assert.equal(at(song('Cuarteto', 2015)), 'CUARTETO/CUARTETO NO TAN VIEJO'); assert.equal(at(song('Cumbia', 2015)), 'CUMBIA/NO TAN VIEJO'); assert.equal(at(song('Cuarteto', 2015), { grow: false }), 'CUARTETO/CUARTETO CLASICO'); assert.equal(at(song('Cuarteto', 2015, '', { classicAge: 8 })), 'CUARTETO/CUARTETO CLASICO');
   const S = { newYears: 2, classicAge: 2 }; assert.equal(epochOf(2025, S, 2026).id, 'new'); assert.equal(epochOf(2024, S, 2026).id, 'classic'); assert.equal(at(song('Reggaetón', 2020, '', S)), 'REGGAETON/REGGAETON CLASICOS'); assert.equal(at(song('Reggaetón', 2024, '', S)), 'REGGAETON/REGGAETON 2024');
   assert.equal(epochOf(2025, { newYears: 3, classicAge: 1 }, 2026).id, 'new');
 });

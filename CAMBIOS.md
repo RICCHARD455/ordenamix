@@ -6,7 +6,7 @@
 - Repetidas: ahora una canción es repetida solo si es el mismo archivo, o si se llama igual y el audio coincide de punta a punta. Las dudosas van a «Para revisar a mano» y nunca se apartan solas.
 - Organizar con tus propias carpetas: la app lee cómo las tenés armadas y pone cada canción en la que corresponde. Podés editar, agregar o quitar.
 - Las carpetas que llenás a mano no se tocan, y lo que ya ubicaste queda donde está.
-- Vos elegís desde qué año es nueva una canción y hasta qué año es clásica.
+- Vos elegís desde qué año es nueva una canción y hasta qué año es clásica. Lo del medio es «no tan viejo», y la app crea esa carpeta en los géneros donde te falte.
 
 ## 1.6.0
 

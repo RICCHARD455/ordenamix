@@ -48,6 +48,7 @@ function readTree(root, newId) {
 }
 
 const hasRule = (f) => !!(f.genres.length || f.when || f.yearFrom || f.yearTo);
+const last = (f) => f.path[f.path.length - 1];
 const timed = (f) => !!(f.when || f.yearFrom || f.yearTo);
 const single = (f) => f.yearFrom && f.yearFrom === f.yearTo;
 const byGenre = (f, r) => (!f.genres.length ? 1 : r.sub && f.genres.includes(r.sub) ? 4 : r.genre && f.genres.includes(r.genre) ? 2 : 0);
@@ -68,7 +69,12 @@ function place(r, tree, { grow = true } = {}) {
     // No hay carpeta para ese año: lo más viejo que tus carpetas de año va a clásicos; lo demás estrena carpeta.
     const like = usable.filter((f) => byGenre(f, r) && timed(f) && (!best || byGenre(f, r) >= byGenre(best, r))); const years = like.filter(single);
     const classic = top(like.filter((f) => f.when === 'classic'), (f) => byGenre(f, r) + spelled(f));
-    if (classic && r.epoch.id !== 'new' && (!years.length || r.year < Math.min(...years.map((f) => f.yearFrom)))) return classic.path;
+    if (classic && r.epoch.id !== 'new' && (!years.length || r.year < Math.min(...years.map((f) => f.yearFrom)))) {
+      // Si la persona usa «no tan viejo» en algún género, los que no lo tienen lo estrenan con el mismo estilo de nombre.
+      const mid = grow && r.epoch.id === 'mid' && usable.find((f) => f.when === 'mid'); const word = mid && last(mid).match(/no\s+tan\s+\p{L}+|intermedi[oa]s?/iu);
+      if (word) { const p = [...classic.path]; const n = p[p.length - 1].replace(/cl[aá]sic[oa]s?|viej[oa]s?/iu, word[0]); if (n !== p[p.length - 1]) { p[p.length - 1] = n; return p; } }
+      return classic.path;
+    }
     const model = grow && top(years, (f) => byGenre(f, r) + spelled(f) + f.yearFrom / 1e5);
     if (model) { const p = [...model.path]; p[p.length - 1] = p[p.length - 1].replace(String(model.yearFrom), String(r.year)); return p; }
   }
