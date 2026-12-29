@@ -40,27 +40,41 @@ function rewrite(buf, kind, find) {
   return { buf: changed ? Buffer.concat(out) : buf, changed, lost };
 }
 
-/** moves: [{from,to}] de todo el historial; files: rutas actuales de la biblioteca. */
-function finder({ moves, files, exists, root }) {
+/**
+ * moves: [{from,to}] de todo el historial; files: [ruta | {path,size}] de la biblioteca; home: carpeta del usuario de Windows.
+ * Busca en este orden: el historial, la misma ruta con el usuario actual (PC cambiada) y el mismo nombre en la carpeta más parecida.
+ */
+function finder({ moves, files, exists, home = '' }) {
   const key = (p) => path.normalize(p).toLowerCase(); const next = new Map(); const add = (a, b) => { const k = key(a); (next.get(k) || next.set(k, []).get(k)).push(b); };
   for (const m of moves) { add(m.from, m.to); add(m.to, m.from); }
-  const byName = new Map(); for (const f of files) { const k = path.basename(f).toLowerCase(); (byName.get(k) || byName.set(k, []).get(k)).push(f); }
+  const byName = new Map(); for (const x of files) { const f = typeof x === 'string' ? { path: x, size: 0 } : x; const k = path.basename(f.path).toLowerCase(); (byName.get(k) || byName.set(k, []).get(k)).push(f); }
+  const split = (p) => path.dirname(p).toLowerCase().split(/[\\/]/).filter(Boolean);
+  const tail = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
+  const similar = (p) => {
+    const d = split(p); let best = []; let max = -1;
+    for (const f of byName.get(path.basename(p).toLowerCase()) || []) { const n = tail(d, split(f.path)); if (n > max) { max = n; best = [f]; } else if (n === max) best.push(f); }
+    best = best.filter((f) => exists(f.path)); const good = best.filter((f) => !/[\\/]_Repetidas[\\/]/i.test(f.path)); if (good.length) best = good;
+    if (!max && path.basename(p, path.extname(p)).replace(/[^\p{L}]/gu, '').length < 6) return null; // «01.mp3» en otra carpeta puede ser cualquier cosa
+    return best.length === 1 || (best.length && best[0].size && best.every((f) => f.size === best[0].size)) ? { path: best[0].path, n: max } : null;
+  };
+  const u = home && /^(.*[\\/]users[\\/])[^\\/]+$/i.exec(home); const swap = (p) => { const m = u && /^([a-z]:[\\/]users[\\/])([^\\/]+)([\\/].*)$/i.exec(p); return m ? home + m[3] : p; };
   const memo = new Map();
   return (abs) => {
     const k0 = key(abs); if (memo.has(k0)) return memo.get(k0);
     let hit = '';
     if (!exists(abs)) {
-      hit = null; const seen = new Set([k0]); const q = [abs];
-      while (q.length && !hit) for (const n of [...(next.get(key(q.shift())) || [])].reverse()) { if (seen.has(key(n))) continue; seen.add(key(n)); if (exists(n)) { hit = n; break; } q.push(n); }
-      if (!hit) { const c = (byName.get(path.basename(abs).toLowerCase()) || []).filter(exists); const good = c.filter((f) => !/[\\/]_Repetidas[\\/]/i.test(f)); const l = good.length ? good : c; if (l.length === 1) hit = l[0]; }
+      hit = null; const seen = new Set([k0]); const nodes = [abs]; const mine = swap(abs); if (key(mine) !== k0) { if (exists(mine)) hit = mine; seen.add(key(mine)); nodes.push(mine); }
+      for (let i = 0; i < nodes.length && !hit; i++) for (const n of [...(next.get(key(nodes[i])) || [])].reverse()) { if (seen.has(key(n))) continue; seen.add(key(n)); if (exists(n)) { hit = n; break; } nodes.push(n); }
+      // El último lugar conocido pesa más: si movieron la carpeta entera, el final de la ruta sigue igual.
+      if (!hit) { let top = null; for (const n of nodes.reverse()) { const x = similar(n); if (x && (!top || x.n > top.n)) top = x; } if (top) hit = top.path; }
     }
     memo.set(k0, hit); return hit;
   };
 }
 
 /** dirs: [{ dir: carpeta _Serato_, root: raíz del disco («C:\\» o «/») }] */
-function relink(dirs, { moves, files, backup, exists = fs.existsSync, dry = false }) {
-  const find = finder({ moves, files, exists }); const res = { crates: 0, songs: 0, lost: new Set(), away: new Set(), errors: [], files: [] }; const jobs = []; const fixed = new Set();
+function relink(dirs, { moves, files, backup, home = '', exists = fs.existsSync, dry = false }) {
+  const find = finder({ moves, files, exists, home }); const res = { crates: 0, songs: 0, lost: new Set(), away: new Set(), errors: [], files: [] }; const jobs = []; const fixed = new Set();
   for (const { dir, root } of dirs) {
     const sub = path.join(dir, 'Subcrates'); const list = fs.existsSync(sub) ? fs.readdirSync(sub).filter((f) => /\.crate$/i.test(f)).map((f) => [path.join(sub, f), 'crate']) : [];
     if (fs.existsSync(path.join(dir, DB))) list.push([path.join(dir, DB), 'db']);

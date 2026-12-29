@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.7.2
+
+- Crates de Serato: ahora también encuentra las canciones si después de organizar moviste carpetas enteras con el Explorador, o si los crates vienen de otra PC con otro usuario de Windows.
+- Organizar ya no falla con «El archivo ya no está» cuando moviste carpetas a mano: vuelve a leer tu música y sigue.
+- Si una canción movida a mano había quedado dos veces en la Biblioteca, se une en una sola y conserva lo que ya estaba medido.
+- Más liviana con bibliotecas grandes: guarda muchas menos veces mientras mide.
+
 ## 1.7.1
 
 - Mover a otra carpeta: en Biblioteca elegís una o varias canciones y las mandás a cualquier carpeta, las veces que quieras. Tus crates de Serato las siguen y se puede deshacer.

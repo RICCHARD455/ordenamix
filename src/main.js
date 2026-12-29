@@ -17,6 +17,7 @@ const { GENRES } = require('./core/genres');
 const { norm, safeName } = require('./core/names');
 const org = require('./core/organizer');
 const dj = require('./core/djapps');
+const { pairMoved } = require('./core/moved');
 const mine = require('./core/myfolders');
 const { relink, restore } = require('./core/relink');
 const EV = require('./core/events');
@@ -100,6 +101,17 @@ async function walk(dir, out, stop) {
     if (e.isDirectory()) { if (!SKIP_DIR.test(e.name) && !(skipDest && lower(p) === skipDest)) await walk(p, out, stop); } else if (e.isFile() && EXTS.has(path.extname(e.name).toLowerCase()) && !e.name.startsWith('.')) out.push(p);
   }
 }
+// Versiones anteriores dejaban dos fichas de una canción movida a mano: la vieja «no encontrada» y una nueva sin medir. Se unen.
+function tidyMoved() {
+  const all = Object.values(T()); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks)));
+  for (const [now, old] of pairMoved(all.filter((t) => t.missing && !fs.existsSync(t.path)), all.filter((t) => !t.missing))) {
+    if (now.an && !now.an.error && !used.has(old.id)) { if (old.man && !now.man) { now.man = old.man; touch(now); } dropWaves(old); delete T()[old.id]; gone.push(old.id); continue; }
+    if (used.has(now.id)) continue;
+    const an = now.an && !now.an.error ? null : old.an; Object.assign(old, { path: now.path, name: now.name, mtime: now.mtime, tag: now.tag, cues: now.cues }); if (!an && now.an) { delete old.an; } delete old.missing; if (!old.on && now.on) old.on = now.on;
+    dropWaves(now); delete T()[now.id]; gone.push(now.id); touch(old);
+  }
+  if (gone.length) { lib.save(); send('gone', gone); }
+}
 let skipDest = ''; // la carpeta de destino tiene copias: no se vuelve a leer, salvo que la música se haya movido ahí
 const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
   const d = S().dest; skipDest = d && !S().folders.some((f) => lower(f) === lower(d)) && !Object.values(T()).some((t) => inside(t.path, d)) ? lower(d) : '';
@@ -109,15 +121,16 @@ const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
   const uniq = [...new Map(files.map((f) => [f.toLowerCase(), f])).values()];
   const byPath = new Map(Object.values(T()).map((t) => [t.path.toLowerCase(), t]));
   const seen = new Set(); const todo = []; const there = new Set(uniq.map((f) => f.toLowerCase()));
-  // Movida por fuera de la app: mismo nombre y tamaño, y ya no está donde estaba. Conserva lo medido y los datos.
-  const lostBy = new Map(); for (const t of Object.values(T())) if (!there.has(t.path.toLowerCase()) && !fs.existsSync(t.path)) { const k = `${t.name.toLowerCase()}|${t.size}`; (lostBy.get(k) || lostBy.set(k, []).get(k)).push(t); }
+  // Movidas por fuera de la app: conservan lo medido y los datos.
+  const stats = new Map(); for (const p of uniq) { try { stats.set(p, await fsp.stat(p)); } catch { /* ya no está */ } }
+  const moved = pairMoved(Object.values(T()).filter((t) => !there.has(t.path.toLowerCase()) && !fs.existsSync(t.path)), uniq.filter((p) => stats.has(p) && !byPath.has(p.toLowerCase())).map((p) => ({ path: p, size: stats.get(p).size })));
+  const wasAt = new Map([...moved].map(([f, t]) => [f.path, t]));
   for (const p of uniq) {
-    let st; try { st = await fsp.stat(p); } catch { continue; }
+    const st = stats.get(p); if (!st) continue;
     const k = p.toLowerCase(); seen.add(k);
     const t = byPath.get(k);
     if (t && t.size === st.size && Math.abs(t.mtime - st.mtimeMs) < 2000) { if (t.missing) { delete t.missing; touch(t); } continue; }
-    const was = !t && lostBy.get(`${path.basename(p).toLowerCase()}|${st.size}`);
-    if (was && was.length === 1) { const m = was[0]; was.length = 0; m.path = p; m.mtime = st.mtimeMs; m.name = path.basename(p); delete m.missing; touch(m); continue; }
+    const m = !t && wasAt.get(p); if (m) { m.path = p; m.mtime = st.mtimeMs; m.name = path.basename(p); delete m.missing; touch(m); continue; }
     todo.push({ p, st, t });
   }
   let added = 0;
@@ -136,6 +149,7 @@ const scan = () => job('scan', 'Leyendo tu música', async (prog, stop) => {
     prog(Math.min(i + 12, todo.length), todo.length, path.basename(part[0].p));
   }
   if (!stop()) for (const t of Object.values(T())) if (!seen.has(t.path.toLowerCase()) && !t.missing && (!reached.some((f) => inside(t.path, f)) || !fs.existsSync(t.path))) { t.missing = true; touch(t); }
+  if (!stop()) tidyMoved();
   applyCharts();
   return { added, total: Object.keys(T()).length };
 });
@@ -287,6 +301,8 @@ async function makePlan(opt, ids) {
     if (o.mode === 'copy' && S().folders.some((f) => lower(f) === lower(o.dest))) throw new Error('Para copiar, el destino tiene que ser una carpeta distinta de la que contiene tu música');
     const win_ = process.env.SystemRoot; if (win_ && inside(o.dest, win_)) throw new Error('No se puede organizar música dentro de la carpeta de Windows');
   }
+  // Si alguna ya no está donde figura (la movieron con el Explorador), primero se vuelve a leer la música.
+  if (items(ids).some((x) => !fs.existsSync(x.t.path))) await scan();
   const list = items(ids);
   if (!list.length) throw new Error('Todavía no hay canciones para organizar');
   if (o.dupMode !== 'off') dupGroups = await findDups();
@@ -350,7 +366,7 @@ async function moveTo(ids, to) {
   else if (to === 'otra') { const r = TEST ? { filePaths: [path.join(TEST, 'otra')] } : await dialog.showOpenDialog(win, { title: 'Elegí a qué carpeta mover las canciones', properties: ['openDirectory', 'createDirectory'] }); dir = (r.filePaths && r.filePaths[0]) || ''; if (!dir) return null; }
   if (!dir) throw new Error('Elegí una carpeta');
   const win_ = process.env.SystemRoot; if (win_ && inside(dir, win_)) throw new Error('No se puede mover música dentro de la carpeta de Windows');
-  await djClosed();
+  await djClosed(); if (items(ids).some((x) => !fs.existsSync(x.t.path))) await scan();
   const pl = org.movePlan(items(ids).map((x) => x.t), dir, (p) => fs.existsSync(p)); if (!pl.ops.length) throw new Error('Esas canciones ya no están en su carpeta. Tocá «Volver a leer» en la Biblioteca');
   if (pl.ops.every((x) => x.same)) throw new Error('Ya están en esa carpeta');
   plan = null; const jid = new Date().toISOString().replace(/[:.]/g, '-'); const jf = path.join(D(), 'historial', jid + '.jsonl'); await fsp.mkdir(path.dirname(jf), { recursive: true });
@@ -373,7 +389,7 @@ function crates(dry) {
   const h = path.join(D(), 'historial'); const moves = [];
   for (const f of fs.existsSync(h) ? fs.readdirSync(h).filter((x) => x.endsWith('.jsonl')).sort() : []) for (const l of org.readJournal(path.join(h, f))) if (l.k === 'move' || (l.k === 'try' && l.op === 'move')) moves.push({ from: l.from, to: l.to });
   const homes = seratoHomes(); if (!homes.length || !homes.some((x) => fs.existsSync(x.dir))) throw new Error('No encontré la carpeta _Serato_. Elegila en Ajustes, Programa de DJ');
-  const r = relink(homes, { moves, files: Object.values(T()).filter((t) => !t.missing).map((t) => t.path), backup: path.join(bakDir(), new Date().toISOString().replace(/[:.]/g, '-')), dry });
+  const r = relink(homes, { moves, files: Object.values(T()).filter((t) => !t.missing).map((t) => ({ path: t.path, size: t.size })), home: app.getPath('home'), backup: path.join(bakDir(), new Date().toISOString().replace(/[:.]/g, '-')), dry });
   if (!dry) for (const b of baks().slice(0, -20)) fs.rmSync(path.join(bakDir(), b), { recursive: true, force: true });
   return { crates: r.crates, songs: r.songs, lost: r.lost.slice(0, 200), nLost: r.lost.length, away: r.away.length, errors: r.errors.slice(0, 20), backup: baks().length > 0 };
 }

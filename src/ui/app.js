@@ -656,8 +656,7 @@ window.mix.on('tracks', (l) => { if (!I) return; const was = st.tracks.size; for
 window.mix.on('gone', (ids) => { if (!I) return; if (ids.includes(playing)) closePlayer(); for (const i of ids) { st.tracks.delete(i); st.sel.delete(i); } st.dups = null; render(true); });
 window.mix.on('settings', (s) => { if (I) I.settings = s; });
 window.mix.on('events', (l) => { st.events = l; });
-const lostCrates = () => { if (I && I.settings.djApp === 'serato') call('cratesLook').then((k) => { if (k.songs) toast(`Serato busca ${pl(k.songs, 'canción', 'canciones')} en la carpeta vieja. Reconectá tus crates desde Historial.`, true); }, () => {}); };
-async function start() { I = await call('state'); setTimeout(lostCrates, 4000); document.body.classList.remove('afuera'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; if (keepLocal('chico')) $('#player').classList.add('chico'); theme(); render(); setTimeout(() => lookUpdate(), 2500); }
+async function start() { I = await call('state'); document.body.classList.remove('afuera'); for (const t of I.tracks) st.tracks.set(t.id, t); I.tracks = null; st.events = I.events; if (keepLocal('chico')) $('#player').classList.add('chico'); theme(); render(); setTimeout(() => lookUpdate(), 2500); }
 /* Fondo: una mancha de color con la tapa de lo que suena. Se pinta una sola vez por canción, chica y ya desenfocada;
    por eso los vidrios de adelante no necesitan desenfocar nada en vivo y no gastan. */
 const REST = ['#8c2f1c', '#17506e', '#6b4310', '#3d1f45']; const MOOD = ['', '#1f8a5b', '#7c9a2c', '#b8921a', '#b5681c', '#b04524', '#b02a3c']; let mood = 0;

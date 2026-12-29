@@ -58,3 +58,14 @@ test('mover a mano: no pisa archivos y se puede repetir', async () => {
   let l = await go([{ id: '1', path: p('a/x.mp3') }, { id: '2', path: p('b/x.mp3') }], 'n'); assert.deepEqual(l.map((x) => path.basename(x.path)), ['x (2).mp3', 'x (3).mp3']); l = await go(l, 'otra'); l = await go(l, 'a');
   assert.deepEqual(l.map((x) => fs.readFileSync(x.path, 'utf8')), ['a/x.mp3', 'b/x.mp3']); assert.equal(fs.readFileSync(p('n/x.mp3'), 'utf8'), 'n/x.mp3'); assert.equal(O.movePlan(l, p('a'), fs.existsSync).ops.every((x) => x.same), true); fs.rmSync(T, { recursive: true });
 });
+test('carpetas movidas con el Explorador: se reconocen aunque el nombre se repita', () => {
+  const { pairMoved } = require('../src/core/moved'); const L = [{ id: 1, path: '/m/Rock/A/Intro.mp3', size: 5 }, { id: 2, path: '/m/Pop/B/Intro.mp3', size: 5 }, { id: 3, path: '/m/Pop/x.mp3', size: 9 }];
+  const F = [{ path: '/m/ORG/Pop/B/Intro.mp3', size: 5 }, { path: '/m/ORG/Rock/A/Intro.mp3', size: 5 }, { path: '/m/ORG/Pop/x.mp3', size: 8 }];
+  assert.deepEqual([...pairMoved(L, F)].map(([f, t]) => [t.id, f.path]).sort(), [[1, '/m/ORG/Rock/A/Intro.mp3'], [2, '/m/ORG/Pop/B/Intro.mp3']]);
+});
+test('Serato: encuentra lo movido por la app y después a mano, y lo que viene de otra PC', () => {
+  const here = new Set(['/m/ORG/Rock/A/Uno.mp3', '/m/ORG/Pop/B/Intro.mp3', '/m/ORG/_Repetidas/B/Intro.mp3', '/m/ORG/Pop/01.mp3', '/m/ORG/Pop/Otra canción.mp3'].map((p) => path.normalize(p)));
+  const find = R.finder({ moves: [{ from: '/v/uno original.mp3', to: '/m/Rock/A/Uno.mp3' }], files: [...here], exists: (p) => here.has(path.normalize(p)) }); const n = (p) => (p === null ? null : path.normalize(p));
+  assert.equal(n(find('/v/uno original.mp3')), path.normalize('/m/ORG/Rock/A/Uno.mp3')); assert.equal(n(find('/z/B/Intro.mp3')), path.normalize('/m/ORG/Pop/B/Intro.mp3')); assert.equal(find('/z/q/01.mp3'), null); assert.equal(n(find('/z/q/Otra canción.mp3')), path.normalize('/m/ORG/Pop/Otra canción.mp3')); assert.equal(find('/m/ORG/Pop/01.mp3'), '');
+  const f2 = R.finder({ moves: [], files: [], home: 'C:\\Users\\Ana', exists: (p) => p === 'C:\\Users\\Ana\\Music\\a.mp3' }); assert.equal(f2('C:\\Users\\Viejo\\Music\\a.mp3'), 'C:\\Users\\Ana\\Music\\a.mp3');
+});
