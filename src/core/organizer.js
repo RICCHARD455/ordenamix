@@ -7,6 +7,7 @@ const { safeName } = require('./names');
 const { energyFolder } = require('./classify');
 const { buildTagPatch, NO_WRITE } = require('./tags');
 const { hashFile } = require('./duplicates');
+const mine = require('./myfolders');
 
 const DUP_FOLDER = '_Repetidas';
 const LEVELS = {
@@ -59,6 +60,7 @@ function foldersFor(t, r, o, gen) {
   const manual = t.man && t.man.folder && custom.find((c) => c.id === t.man.folder);
   const c = manual || custom.find((x) => matchesRule(r, x));
   if (c) return [c.name];
+  if (o.scheme === 'mine') return mine.place(gen && gen.genre !== r.genre ? { ...r, ...gen } : r, o.tree, o);
   const out = [];
   let levels = o.levels;
   if (r.epoch.id === 'new' && o.newApart) { out.push(r.epoch.name); levels = levels.filter((l) => l !== 'epoch'); }
@@ -70,6 +72,10 @@ function foldersFor(t, r, o, gen) {
 /** items: [{t, r}], groups: salida de findDuplicates */
 function buildPlan(items, o, groups = []) {
   const byId = new Map(items.map((x) => [x.t.id, x]));
+  const own = o.scheme === 'mine'; if (own) o = { ...o, few: 0 };
+  // Lo que la persona ya puso en una de sus carpetas no se le cambia de lugar.
+  const stay = new Map(); if (own) for (const { t } of items) { const a = mine.already(t.path, o.dest, o.tree) || mine.already(t.path, o.treeRoot, o.tree); if (a && (a.manual || (o.keep !== false && a.filed))) stay.set(t.id, a); }
+  const byHand = (id) => stay.has(id) && stay.get(id).manual;
   const dup = new Map();
   if (o.dupMode !== 'off') {
     for (const g of groups) {
@@ -78,7 +84,7 @@ function buildPlan(items, o, groups = []) {
       if (ids.length < 2) continue;
       const best = ids.includes(g.best) ? g.best : ids[0];
       const folder = safeName(`${g.artist} - ${g.title}`, 90);
-      for (const id of ids) if (o.dupMode === 'all' || id !== best) dup.set(id, folder);
+      for (const id of ids) if ((o.dupMode === 'all' || id !== best) && !byHand(id)) dup.set(id, folder);
     }
   }
   const gen = generalize(items.filter((x) => !dup.has(x.t.id)), o);
@@ -87,7 +93,7 @@ function buildPlan(items, o, groups = []) {
   let bytes = 0;
   for (const { t, r } of items) {
     const isDup = dup.has(t.id);
-    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)] : foldersFor(t, r, o, gen.of.get(t.id))).map((f) => safeName(f, 90));
+    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)]  : stay.has(t.id) && !(t.man && t.man.folder) ? stay.get(t.id).at : foldersFor(t, r, o, gen.of.get(t.id))).map((f) => safeName(f, 90));
     const ext = path.extname(t.path);
     const base = o.rename && r.title && !isDup ? safeName((r.artist ? `${r.artist} - ` : '') + r.title, 120) : safeName(path.basename(t.path, ext), 150);
     const dir = o.mode === 'lists' ? '' : path.join(o.dest, ...folders);
@@ -109,7 +115,7 @@ function buildPlan(items, o, groups = []) {
     ops.push({ id: t.id, from: t.path, to, folders, dup: isDup, same, already, patch, size: t.size });
     if (!same) bytes += t.size || 0;
   }
-  return { ops, bytes, dups: dup.size, joined: o.levels.includes('genre') ? gen.joined : [], loose: o.levels.includes('sub') ? gen.loose : 0 };
+  return { ops, bytes, dups: dup.size, kept: stay.size, joined: !own && o.levels.includes('genre') ? gen.joined : [], loose: !own && o.levels.includes('sub') ? gen.loose : 0 };
 }
 
 function summarize(plan) {

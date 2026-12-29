@@ -1,5 +1,5 @@
 'use strict';
-// Listas para programas de DJ. Nunca se modifica la base de datos del programa: solo se crean archivos propios.
+// Listas para programas de DJ: acá solo se crean archivos propios. (Lo único que corrige archivos de Serato es relink.js, con respaldo.)
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -155,4 +155,4 @@ function exportLists(app, lists, { info, outDir, musicDir, seratoDir, version = 
   return { ...res, app: a.name, how: res.root ? a.how.replace(/«OrdenaMix( para rekordbox\.xml)?»/g, (_m, x) => `«${res.root}${x || ''}»`) : a.how };
 }
 
-module.exports = { APPS, exportLists, writeM3u, seratoDirs, crateBytes, seratoPath, fileLocation, ROOT };
+module.exports = { winDrive, APPS, exportLists, writeM3u, seratoDirs, crateBytes, seratoPath, fileLocation, ROOT };

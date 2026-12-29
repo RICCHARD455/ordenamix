@@ -1,5 +1,13 @@
 # Cambios
 
+## 1.7.0
+
+- Crates de Serato: si moviste música con la app, tus propios crates vuelven a encontrar las canciones. Está en Historial, con «Reconectar mis crates», y guarda un respaldo antes. De ahora en más se hace solo cada vez que movés o deshacés.
+- Repetidas: ahora una canción es repetida solo si es el mismo archivo, o si se llama igual y el audio coincide de punta a punta. Las dudosas van a «Para revisar a mano» y nunca se apartan solas.
+- Organizar con tus propias carpetas: la app lee cómo las tenés armadas y pone cada canción en la que corresponde. Podés editar, agregar o quitar.
+- Las carpetas que llenás a mano no se tocan, y lo que ya ubicaste queda donde está.
+- Vos elegís desde qué año es nueva una canción y hasta qué año es clásica.
+
 ## 1.6.0
 
 - Organizar tiene una sección Géneros: solo el género principal, o género y adentro subgénero.

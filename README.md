@@ -32,7 +32,7 @@ App gratuita para Windows que ordena la música de un DJ: arma carpetas por gén
 | VirtualDJ, Traktor | Listas `.m3u` en carpetas |
 | Mixxx, djay Pro, otros | Listas `.m3u8` |
 
-La app nunca modifica la base de datos del programa de DJ.
+La app no toca la base de datos del programa de DJ, con una sola excepción: en Serato puede corregir la ruta de las canciones que ella misma movió, para que tus crates las encuentren. Antes guarda un respaldo y se puede volver atrás o desactivar.
 
 ## Instalar
 
@@ -44,13 +44,13 @@ La app nunca modifica la base de datos del programa de DJ.
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.6.0.exe
+Get-FileHash .\OrdenaMix-Instalador-1.7.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.6.0.exe --repo RICCHARD455/ordenamix
+gh attestation verify .\OrdenaMix-Instalador-1.7.0.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música

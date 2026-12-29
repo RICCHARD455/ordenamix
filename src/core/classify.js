@@ -31,7 +31,7 @@ function resolveYear(t, now) {
 function epochOf(year, s, now) {
   if (!year) return { id: 'none', name: 'Sin año' };
   const newFrom = now - s.newYears + 1;
-  const classicTo = now - s.classicAge;
+  const classicTo = now - Math.max(s.classicAge, s.newYears); // lo nuevo nunca es clásico
   if (year >= newFrom) return { id: 'new', name: s.newYears > 1 ? `Música nueva ${newFrom}-${now}` : `Música nueva ${now}` };
   if (year <= classicTo) return { id: 'classic', name: `Clásicos hasta ${classicTo}` };
   return { id: 'mid', name: `Intermedia ${classicTo + 1}-${newFrom - 1}` };

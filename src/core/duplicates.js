@@ -1,9 +1,10 @@
 'use strict';
-// Encuentra canciones repetidas: archivo idéntico, mismo audio con otro nombre, o mismo nombre.
+// Encuentra canciones repetidas. Ante la duda, no lo es: la decisión queda para la persona.
 const fs = require('fs');
 const crypto = require('crypto');
 const { norm } = require('./names');
 const DSP = require('../analysis/dsp');
+const { compareShapes } = require('../analysis/shape');
 
 function hashFile(p) {
   return new Promise((res, rej) => {
@@ -23,18 +24,21 @@ function quality(t) {
   return q;
 }
 
-/** items: [{ t: track, r: resolved }] */
-async function findDuplicates(items, { hash = hashFile, onProgress = () => {}, ignored = new Set() } = {}) {
-  const n = items.length;
-  const parent = items.map((_, i) => i);
-  const why = new Map();
-  const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+const readWave = async (t) => { try { return t.wave ? await fs.promises.readFile(t.wave) : null; } catch { return null; } };
+const SURE_FP = 0.82; // misma grabación en otro formato o calidad da 0,86 o más; una remasterizada ronda 0,78 y va a revisión
+const SURE_SHAPE = 0.7; // canciones distintas no pasan de 0,4
+const SURE_SECONDS = 3;
+
+/**
+ * items: [{ t: track, r: resolved }]. Segura = archivo idéntico, o mismo nombre + mismo comienzo + misma duración + misma onda de punta a punta.
+ * Todo lo demás es «para revisar» y nunca se aparta solo.
+ */
+async function findDuplicates(items, { hash = hashFile, wave = readWave, onProgress = () => {}, ignored = new Set() } = {}) {
+  const links = items.map(() => new Map()); // pares seguros: [otra] -> motivo
+  const waves = new Map();
+  const waveOf = async (i) => { if (!waves.has(i)) { if (waves.size > 400) waves.clear(); waves.set(i, await wave(items[i].t)); } return waves.get(i); };
   const pair = (a, b) => (items[a].t.id < items[b].t.id ? `${items[a].t.id}~${items[b].t.id}` : `${items[b].t.id}~${items[a].t.id}`);
-  const join = (a, b, reason) => {
-    if (ignored.has(pair(a, b))) return;
-    why.set(a, reason); why.set(b, reason);
-    parent[find(a)] = find(b);
-  };
+  const link = (a, b, reason) => { if (ignored.has(pair(a, b))) return; links[a].set(b, reason); links[b].set(a, reason); };
 
   // 1. Archivos idénticos
   const bySize = new Map();
@@ -44,32 +48,38 @@ async function findDuplicates(items, { hash = hashFile, onProgress = () => {}, i
     const seen = new Map();
     for (const i of list) {
       let h; try { h = await hash(items[i].t.path); } catch { continue; }
-      if (seen.has(h)) join(i, seen.get(h), 'Archivo idéntico'); else seen.set(h, i);
+      const eq = seen.get(h) || seen.set(h, []).get(h); for (const j of eq) link(i, j, 'Archivo idéntico'); eq.push(i);
     }
   }
   onProgress(0.2);
 
-  // 2. Mismo nombre: si el audio coincide es segura; si no, queda como "posible"
+  // 2. Mismo nombre: es segura solo si coincide el audio completo
   const possible = [];
   const byKey = new Map();
   items.forEach((x, i) => { if (x.r.key) (byKey.get(x.r.key) || byKey.set(x.r.key, []).get(x.r.key)).push(i); });
-  const same = (a, b) => { const A = items[a].t.an; const B = items[b].t.an; return A && B && A.fp && B.fp ? DSP.compareFingerprints(A.fp, B.fp) >= DSP.SAME_RECORDING : null; };
+  const judge = async (a, b) => {
+    const A = items[a].t; const B = items[b].t; const dd = A.dur > 0 && B.dur > 0 ? Math.abs(A.dur - B.dur) : null;
+    if (!(A.an && B.an && A.an.fp && B.an.fp)) return { why: dd !== null && dd <= SURE_SECONDS ? 'Mismo nombre y duración, sin comparar el audio' : 'Mismo nombre, sin comparar el audio' };
+    const sim = DSP.compareFingerprints(A.an.fp, B.an.fp);
+    if (sim < DSP.SAME_RECORDING) return { why: 'Mismo nombre, pero el audio es distinto (otra grabación o versión)' };
+    if (dd === null || dd > SURE_SECONDS) return { why: 'Empiezan igual, pero duran distinto (puede ser otra versión o una cortada)' };
+    const s = compareShapes(await waveOf(a), await waveOf(b), A.dur, B.dur);
+    if (!s) return { why: 'Empiezan igual, pero falta comparar la canción entera' };
+    if (s.worst < SURE_SHAPE) return { why: 'Empiezan igual, pero después cambian (otra versión)' };
+    return sim >= SURE_FP ? { sure: true } : { why: 'Muy parecidas, pero no idénticas (puede ser otra mezcla o un remaster)' };
+  };
   for (const list of byKey.values()) {
-    if (list.length < 2) continue;
     for (let a = 0; a < list.length; a++) {
       for (let b = a + 1; b < list.length; b++) {
-        if (find(list[a]) === find(list[b])) continue;
-        const dd = Math.abs((items[list[a]].t.dur || 0) - (items[list[b]].t.dur || 0));
-        const s = same(list[a], list[b]);
-        if (s === true && dd <= 12) join(list[a], list[b], 'Misma canción, distinta calidad o archivo');
-        else if (s === null) { if (items[list[a]].t.dur > 0 && items[list[b]].t.dur > 0 && dd <= 3) possible.push([list[a], list[b], 'Mismo nombre y duración, sin comparar el audio']); else possible.push([list[a], list[b]]); }
-        else possible.push([list[a], list[b]]);
+        if (links[list[a]].has(list[b])) continue;
+        const v = await judge(list[a], list[b]);
+        if (v.sure) link(list[a], list[b], 'Misma canción: coincide el audio de punta a punta'); else possible.push([list[a], list[b], v.why]);
       }
     }
   }
   onProgress(0.4);
 
-  // 3. Mismo audio con otro nombre: se comparan solo candidatas de duración y tempo parecidos
+  // 3. Mismo audio con otro nombre: nunca es segura, lo decide la persona
   const withFp = items.map((x, i) => i).filter((i) => items[i].t.an && items[i].t.an.fp && items[i].t.dur > 20)
     .sort((a, b) => items[a].t.dur - items[b].t.dur);
   let tick = Date.now();
@@ -77,36 +87,36 @@ async function findDuplicates(items, { hash = hashFile, onProgress = () => {}, i
     const A = items[withFp[a]];
     for (let b = a + 1; b < withFp.length; b++) {
       const B = items[withFp[b]];
-      if (B.t.dur - A.t.dur > 3) break;
+      if (B.t.dur - A.t.dur > SURE_SECONDS) break;
       if (Math.abs((A.t.an.bpm || 0) - (B.t.an.bpm || 0)) > 1.5) continue;
-      if (find(withFp[a]) === find(withFp[b])) continue;
-      const sim = DSP.compareFingerprints(A.t.an.fp, B.t.an.fp);
-      if (sim < DSP.SAME_RECORDING) continue;
-      // Si las dos están bien identificadas y son temas o versiones distintas (remix, edit con percusión agregada), que decida la persona.
-      if (sim < 0.75 || (A.r.key && B.r.key && A.r.key !== B.r.key)) possible.push([withFp[a], withFp[b], 'El audio es muy parecido, pero el nombre indica otra canción o versión']);
-      else join(withFp[a], withFp[b], 'Mismo audio con otro nombre');
+      if (links[withFp[a]].has(withFp[b]) || (A.r.key && A.r.key === B.r.key)) continue;
+      if (DSP.compareFingerprints(A.t.an.fp, B.t.an.fp) < SURE_FP) continue;
+      const s = compareShapes(await waveOf(withFp[a]), await waveOf(withFp[b]), A.t.dur, B.t.dur);
+      if (s && s.worst < SURE_SHAPE) continue; // empiezan igual pero son otra cosa
+      possible.push([withFp[a], withFp[b], 'Suenan igual, pero tienen otro nombre']);
     }
     if (Date.now() - tick > 60) { onProgress(0.4 + (0.6 * a) / withFp.length); await new Promise((r) => setImmediate(r)); tick = Date.now(); }
   }
 
+  const byQuality = (a, b) => quality(items[b].t) - quality(items[a].t) || items[a].t.path.length - items[b].t.path.length;
   const make = (list, sure, reason) => {
-    const sorted = [...list].sort((a, b) => quality(items[b].t) - quality(items[a].t) || items[a].t.path.length - items[b].t.path.length);
-    const best = items[sorted[0]];
+    const sorted = [...list].sort(byQuality); const best = items[sorted[0]];
     return { id: sorted.map((i) => items[i].t.id).sort()[0], sure, reason, best: best.t.id, ids: sorted.map((i) => items[i].t.id),
       artist: best.r.artist || 'Artista desconocido', title: best.r.title };
   };
-  const groups = new Map();
-  for (let i = 0; i < n; i++) { const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(i); }
-  const out = [];
-  for (const list of groups.values()) if (list.length > 1) out.push(make(list, true, why.get(list[0])));
-  const seenP = new Set();
-  for (const [a, b, alike] of possible) {
-    if (find(a) === find(b) || ignored.has(pair(a, b))) continue;
-    if (alike) { const k = [find(a), find(b)].sort().join('~'); if (!seenP.has(k)) { seenP.add(k); out.push(make([a, b], false, alike)); } continue; }
-    const k = items[a].r.key; if (seenP.has(k)) continue; seenP.add(k);
-    const roots = new Map();
-    for (const i of byKey.get(k)) if (!roots.has(find(i))) roots.set(find(i), i);
-    out.push(make([...roots.values()], false, 'Mismo nombre, pero el audio es distinto (otra grabación o versión)'));
+  // Un grupo se arma solo si TODAS coinciden entre sí: que A se parezca a B y B a C no alcanza para juntar A con C.
+  const group = new Map(); const out = [];
+  for (const i of items.map((_, k) => k).sort(byQuality)) {
+    if (group.has(i) || !links[i].size) continue;
+    const list = [i]; for (const j of [...links[i].keys()].sort(byQuality)) if (!group.has(j) && list.every((k) => links[k].has(j))) list.push(j);
+    if (list.length < 2) continue;
+    const g = make(list, true, list.slice(1).map((j) => links[i].get(j)).sort((x, y) => (x === 'Archivo idéntico') - (y === 'Archivo idéntico'))[0]);
+    for (const j of list) group.set(j, g.id); out.push(g);
+  }
+  const root = (i) => group.get(i) || items[i].t.id; const seen = new Set();
+  for (const [a, b, reason] of possible) {
+    const k = [root(a), root(b)].sort().join('~'); if (root(a) === root(b) || ignored.has(pair(a, b)) || seen.has(k)) continue;
+    seen.add(k); out.push(make([a, b], false, reason));
   }
   onProgress(1);
   return out.sort((a, b) => Number(b.sure) - Number(a.sure) || norm(a.artist).localeCompare(norm(b.artist)));

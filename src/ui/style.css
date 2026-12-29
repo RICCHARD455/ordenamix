@@ -225,3 +225,7 @@ body.afuera #nav{display:none}body.afuera #main{grid-row:1/4;margin-top:52px}
 .marca{flex:none}.puerta .marca img{width:44px;height:44px}.puerta .marca{font-size:24px}.sec .op{margin-top:10px}
 .avance{margin-top:14px}.avance p{font-weight:600;margin-bottom:8px}.avance progress{width:100%;height:8px}
 .unir{margin-top:8px}.unir select{flex:1 1 130px}
+
+/* Mis carpetas */
+.mias{margin:14px 0 6px;max-height:460px;overflow:auto;border-radius:var(--r);background:var(--sup)}.mia{display:flex;gap:12px;align-items:center;padding:7px 14px;border-top:1px solid var(--linea)}.mia:first-child{border:0}.mia .t{flex:1;min-width:0;display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline}.mia.n2{padding-left:34px}.mia.n3{padding-left:54px}.mia.n4{padding-left:74px}.mia:not(.n1) b{font-weight:550}
+.crates{padding-bottom:22px;margin-bottom:22px;border-bottom:1px solid var(--linea)}.crates .fila{margin-top:12px}

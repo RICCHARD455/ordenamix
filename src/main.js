@@ -14,9 +14,11 @@ const { EXTS } = require('./core/tags');
 const { Online } = require('./core/online');
 const charts = require('./core/charts');
 const { GENRES } = require('./core/genres');
-const { norm } = require('./core/names');
+const { norm, safeName } = require('./core/names');
 const org = require('./core/organizer');
 const dj = require('./core/djapps');
+const mine = require('./core/myfolders');
+const { relink, restore } = require('./core/relink');
 const EV = require('./core/events');
 const { Auth } = require('./core/auth');
 const { Updater, electronFetch } = require('./core/updater');
@@ -265,14 +267,15 @@ const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 function cleanOptions(o) {
   const known_ = new Set(GENRES.map((g) => g.name)); const join = {}; for (const [a, b] of Object.entries(o.join && typeof o.join === 'object' ? o.join : {}).slice(0, 60)) if (a !== b && known_.has(a) && known_.has(b)) join[a] = b;
   const lv = Object.keys(org.LEVELS);
-  return { mode: ['copy', 'move', 'lists'].includes(o.mode) ? o.mode : 'copy', levels: (Array.isArray(o.levels) ? o.levels : []).filter((l, i, a) => lv.includes(l) && a.indexOf(l) === i).slice(0, 5),
-    newApart: !!o.newApart, classicApart: !!o.classicApart, dupMode: ['best', 'all', 'off'].includes(o.dupMode) ? o.dupMode : 'best', rename: !!o.rename, lists: !!o.lists, few: [3, 5, 10, 20].includes(o.few) ? o.few : 0, join,
+  return { scheme: o.scheme === 'mine' ? 'mine' : 'levels', keep: o.keep !== false, grow: o.grow !== false, mode: ['copy', 'move', 'lists'].includes(o.mode) ? o.mode : 'copy', levels: (Array.isArray(o.levels) ? o.levels : []).filter((l, i, a) => lv.includes(l) && a.indexOf(l) === i).slice(0, 5),
+    newApart: !!o.newApart, classicApart: !!o.classicApart, dupMode: ['best', 'all', 'off'].includes(o.dupMode) ? o.dupMode : 'best', rename: !!o.rename, lists: !!o.lists, relink: o.relink !== false, few: [3, 5, 10, 20].includes(o.few) ? o.few : 0, join,
     write: { energy: !!(o.write && o.write.energy), genre: !!(o.write && o.write.genre), year: !!(o.write && o.write.year), bpm: !!(o.write && o.write.bpm), names: !!(o.write && o.write.names) } };
 }
 async function makePlan(opt, ids) {
   busy('scan', 'apply', 'undo');
   const o = cleanOptions(opt); S().organize = structuredClone(o); cfg.save();
-  o.custom = S().custom; o.dest = S().dest;
+  o.custom = S().custom; o.dest = S().dest; o.tree = S().tree; o.treeRoot = S().treeRoot;
+  if (o.scheme === 'mine' && !o.tree.length) throw new Error('Primero leé tus carpetas o agregá una');
   if (o.mode !== 'lists') {
     if (!o.dest) throw new Error('Elegí primero la carpeta de destino');
     if (o.mode === 'copy' && S().folders.some((f) => lower(f) === lower(o.dest))) throw new Error('Para copiar, el destino tiene que ser una carpeta distinta de la que contiene tu música');
@@ -287,7 +290,7 @@ async function makePlan(opt, ids) {
   let free = null; if (o.mode !== 'lists') { let d = o.dest; while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d); try { const s = await fsp.statfs(d); free = s.bavail * s.bsize; } catch { /* sin dato */ } }
   plan = { id: newId(), pl, o };
   const byId = T();
-  return { id: plan.id, tree: org.summarize(pl), total: pl.ops.length, changes: pl.ops.filter((x) => !x.same).length, already: pl.ops.filter((x) => x.already).length, tagged: pl.ops.filter((x) => Object.keys(x.patch).length).length, dups: pl.dups, dupMode: o.dupMode, joined: pl.joined, loose: pl.loose, few: o.few,
+  return { id: plan.id, tree: org.summarize(pl), total: pl.ops.length, changes: pl.ops.filter((x) => !x.same).length, already: pl.ops.filter((x) => x.already).length, tagged: pl.ops.filter((x) => Object.keys(x.patch).length).length, dups: pl.dups, dupMode: o.dupMode, kept: pl.kept, scheme: o.scheme, joined: pl.joined, loose: pl.loose, few: o.few,
     bytes: pl.bytes, free, mode: o.mode, dest: o.dest, noGenre: list.filter((x) => !x.r.genre).length, noYear: list.filter((x) => !x.r.year).length, noEnergy: list.filter((x) => !x.r.energy).length,
     sample: pl.ops.slice(0, 4000).map((x) => ({ id: x.id, folders: x.folders, file: path.basename(x.to), from: byId[x.id].name })) };
 }
@@ -329,9 +332,28 @@ async function apply(id) {
       try { lists = exportNow([...by.values()]); S().listFiles = { ...S().listFiles, [S().djApp]: lists.files }; cfg.save(200); lists.files = undefined; } catch (e) { res.errors.push({ path: dj.APPS[S().djApp].name, error: 'No se pudieron crear las listas: ' + e.message }); }
     }
     lib.flush(); send('settings', pub());
-    return { done: res.done, skipped: res.skipped, errors: res.errors.slice(0, 200), nErrors: res.errors.length, cancelled: res.cancelled, lists, mode: o.mode, dest: o.dest, journal: jid };
+    const linked = o.mode === 'move' && res.results.some((x) => x.moved) ? followCrates(o) : null;
+    return { linked, done: res.done, skipped: res.skipped, errors: res.errors.slice(0, 200), nErrors: res.errors.length, cancelled: res.cancelled, lists, mode: o.mode, dest: o.dest, journal: jid };
   });
 }
+/* Crates de Serato: que sigan a las canciones que cambiaron de carpeta. */
+const bakDir = () => path.join(D(), 'respaldo-serato');
+const baks = () => (fs.existsSync(bakDir()) ? fs.readdirSync(bakDir()).filter((f) => JID.test(f) && fs.existsSync(path.join(bakDir(), f, 'indice.json'))).sort() : []);
+function seratoHomes() {
+  const dirOf = dj.seratoDirs(musicDir(), S().seratoDir); if (process.platform !== 'win32') return [{ dir: dirOf(''), root: '/' }];
+  const sys = dj.winDrive(musicDir()) || 'C'; const drives = new Set([sys, ...Object.values(T()).map((t) => dj.winDrive(t.path)), ...S().folders.map(dj.winDrive), dj.winDrive(S().dest || '')].filter(Boolean));
+  return [...drives].map((d) => ({ dir: dirOf(d), root: `${d}:\\` })).filter((x) => fs.existsSync(x.dir));
+}
+function crates(dry) {
+  const h = path.join(D(), 'historial'); const moves = [];
+  for (const f of fs.existsSync(h) ? fs.readdirSync(h).filter((x) => x.endsWith('.jsonl')).sort() : []) for (const l of org.readJournal(path.join(h, f))) if (l.k === 'move' || (l.k === 'try' && l.op === 'move')) moves.push({ from: l.from, to: l.to });
+  const homes = seratoHomes(); if (!homes.length || !homes.some((x) => fs.existsSync(x.dir))) throw new Error('No encontré la carpeta _Serato_. Elegila en Ajustes, Programa de DJ');
+  const r = relink(homes, { moves, files: Object.values(T()).filter((t) => !t.missing).map((t) => t.path), backup: path.join(bakDir(), new Date().toISOString().replace(/[:.]/g, '-')), dry });
+  if (!dry) for (const b of baks().slice(0, -20)) fs.rmSync(path.join(bakDir(), b), { recursive: true, force: true });
+  return { crates: r.crates, songs: r.songs, lost: r.lost.slice(0, 200), nLost: r.lost.length, away: r.away.length, errors: r.errors.slice(0, 20), backup: baks().length > 0 };
+}
+// Después de mover o deshacer. Si falla, la música ya quedó bien: solo se avisa.
+function followCrates(o = {}) { if (S().djApp !== 'serato' || o.relink === false) return null; try { return crates(false); } catch (e) { return { failed: e.message }; } }
 async function refresh(t) {
   try { const [x] = await call('readTags', [t.path]); const st = await fsp.stat(t.path); Object.assign(t, { tag: x.tag, cues: x.cues, plays: x.plays || 0, size: st.size, mtime: st.mtimeMs }); delete t.missing; } catch { /* se corrige en el próximo escaneo */ }
 }
@@ -358,17 +380,17 @@ async function undo(id) {
     for (const m of res.moved) { const t = T()[m.id]; if (t) { t.path = m.path; t.name = path.basename(m.path); await refresh(t); touch(t); } }
     for (const p of res.retagged) { const t = by.get(p); if (t) { await refresh(t); touch(t); } }
     for (const t of Object.values(T())) if (t.copyTo && !fs.existsSync(t.copyTo)) delete t.copyTo;
-    lib.flush();
-    return { restored: res.restored, kept: res.kept.length, errors: res.errors.slice(0, 100) };
+    lib.flush(); const linked = res.moved.length ? followCrates() : null;
+    return { linked, restored: res.restored, kept: res.kept.length, errors: res.errors.slice(0, 100) };
   });
 }
 
 /* ---------- Repetidas ---------- */
 let dupSig = '';
 async function findDups() {
-  const list = items().map(({ t, r }) => ({ t: { id: t.id, path: t.path, name: t.name, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues, tag: t.tag, an: t.an && { fp: t.an.fp, bpm: t.an.bpm } }, r: { key: r.key, artist: r.artist, title: r.title } }));
+  const list = items().map(({ t, r }) => ({ t: { id: t.id, path: t.path, name: t.name, size: t.size, dur: t.dur, bitrate: t.bitrate, lossless: t.lossless, cues: t.cues, tag: t.tag, wave: t.an && t.an.wave ? path.join(waveDir(), t.id + '.bin') : '', an: t.an && { fp: t.an.fp, bpm: t.an.bpm } }, r: { key: r.key, artist: r.artist, title: r.title } }));
   // Si nada cambió desde la última búsqueda se reutiliza el resultado (en bibliotecas grandes tarda).
-  const sig = crypto.createHash('sha1'); for (const { t, r } of list) sig.update(`${t.id}|${t.path}|${t.size}|${t.dur}|${t.cues}|${r.key}|${t.an ? t.an.bpm + (t.an.fp || '').slice(0, 24) : ''}\n`); sig.update(String(lib.data.ignored.length));
+  const sig = crypto.createHash('sha1'); for (const { t, r } of list) sig.update(`${t.id}|${t.path}|${t.size}|${t.dur}|${t.cues}|${t.wave ? 1 : 0}|${r.key}|${t.an ? t.an.bpm + (t.an.fp || '').slice(0, 24) : ''}\n`); sig.update(String(lib.data.ignored.length));
   const now = sig.digest('hex'); if (now === dupSig) return dupGroups;
   dupGroups = await job('dups', 'Buscando repetidas', (prog) => call('duplicates', { items: list, ignored: lib.data.ignored }, (p) => prog(Math.round(p * 100), 100)));
   dupSig = now;
@@ -486,7 +508,8 @@ const int = (v, a, b) => { const n = Math.round(Number(v)); return Number.isFini
 function setSettings(p) {
   const s = S();
   if ('newYears' in p) s.newYears = int(p.newYears, 1, 10) || 2;
-  if ('classicAge' in p) s.classicAge = int(p.classicAge, 5, 60) || 20;
+  if ('classicAge' in p) s.classicAge = int(p.classicAge, 1, 60) || 20;
+  s.classicAge = Math.max(s.classicAge, s.newYears); // lo nuevo nunca es clásico
   if ('slowMax' in p) s.slowMax = int(p.slowMax, 60, 130) || 95;
   if ('fastMin' in p) s.fastMin = Math.max(s.slowMax + 1, int(p.fastMin, 80, 200) || 120);
   for (const k of ['precise', 'trustTagBpm', 'trustTagGenre', 'welcomed', 'checkUpdates', 'lite']) if (k in p) s[k] = !!p[k];
@@ -495,6 +518,11 @@ function setSettings(p) {
   if ('djApp' in p && own(dj.APPS, p.djApp)) s.djApp = p.djApp;
   if (Array.isArray(p.custom)) {
     s.custom = p.custom.slice(0, 200).map((c) => ({ id: /^[a-z0-9]{4,32}$/.test(c.id) ? c.id : newId(), name: str(c.name, 80), genres: (Array.isArray(c.genres) ? c.genres : []).slice(0, 30).map((g) => str(g, 60)), yearFrom: int(c.yearFrom, 1900, 2100), yearTo: int(c.yearTo, 1900, 2100), energyFrom: int(c.energyFrom, 1, 6), energyTo: int(c.energyTo, 1, 6), bpmFrom: int(c.bpmFrom, 40, 250), bpmTo: int(c.bpmTo, 40, 250), artist: str(c.artist, 80), version: str(c.version, 20), charts: !!c.charts })).filter((c) => c.name);
+  }
+  if (Array.isArray(p.tree)) {
+    const seen = new Set();
+    s.tree = p.tree.slice(0, 600).map((c) => ({ id: /^[a-z0-9]{4,32}$/.test(c.id) ? c.id : newId(), path: (Array.isArray(c.path) ? c.path : []).slice(0, 6).map((x) => safeName(str(x, 90), 90)), genres: (Array.isArray(c.genres) ? c.genres : []).slice(0, 30).map((g) => str(g, 60)), when: ['new', 'mid', 'classic'].includes(c.when) ? c.when : '', yearFrom: int(c.yearFrom, 1900, 2100), yearTo: int(c.yearTo, 1900, 2100) }))
+      .filter((c) => { const k = c.path.join('\u0001').toLowerCase(); if (!c.path.length || seen.has(k)) return false; seen.add(k); return true; });
   }
   cfg.save(200); applyCharts();
   send('tracks', Object.values(T()).map(light)); return pub();
@@ -542,7 +570,7 @@ nativeTheme.on('updated', () => { try { if (win && !win.isDestroyed()) win.setTi
 const sessFile = () => path.join(BASE(), 'sesion.bin'); let token = '';
 async function openProfile(a) {
   me = a; await fsp.mkdir(D(), { recursive: true });
-  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', theme: 'dark', seratoDir: '', custom: [], organize: null, welcomed: false, checkUpdates: true });
+  cfg = new Store(path.join(D(), 'ajustes.json'), { ...DEFAULTS, folders: [], dest: '', djApp: 'serato', theme: 'dark', seratoDir: '', custom: [], tree: [], treeRoot: '', organize: null, welcomed: false, checkUpdates: true });
   lib = new Store(path.join(D(), 'biblioteca.json'), { tracks: {}, charts: {}, ignored: [], best: {}, keep: {} });
   evs = new Store(path.join(D(), 'eventos.json'), { list: [], paths: {} });
   secrets = {}; await loadSecrets(); online.spToken = null; plan = null; dupGroups = []; dupSig = ''; auth.store.data.last = a.id; auth.store.data.theme = S().theme; auth.store.flush(); themeNow(S().theme);
@@ -569,6 +597,14 @@ const api = {
   addFolder: async () => { busy('scan'); const r = TEST ? { filePaths: [path.join(TEST, 'musica')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta con tu música', properties: ['openDirectory', 'multiSelections'] }); for (const f of r.filePaths || []) if (!S().folders.some((x) => lower(x) === lower(f))) S().folders.push(f); cfg.save(200); return pub(); },
   removeFolder: (f) => { busy('scan', 'apply', 'undo'); S().folders = S().folders.filter((x) => x !== f); const gone = []; const used = new Set(evs.data.list.flatMap((e) => e.moments.flatMap((m) => m.tracks))); for (const t of Object.values(T())) if (!S().folders.some((x) => inside(t.path, x))) { gone.push(t.id); if (used.has(t.id)) { evs.data.paths[t.path.toLowerCase()] = t.id; evs.save(); } delete T()[t.id]; dropWaves(t); } cfg.save(200); lib.save(); send('gone', gone); return pub(); },
   pickDest: async () => { const r = TEST ? { filePaths: [path.join(TEST, 'ordenada')] } : await dialog.showOpenDialog(win, { title: 'Elegí dónde crear las carpetas ordenadas', properties: ['openDirectory', 'createDirectory'] }); if (r.filePaths && r.filePaths[0]) { S().dest = r.filePaths[0]; cfg.save(200); } return pub(); },
+  cratesLook: () => { busy('apply', 'undo'); return crates(true); },
+  cratesFix: async () => { busy('apply', 'undo', 'scan'); await djClosed(); return crates(false); },
+  cratesBack: async () => { busy('apply', 'undo', 'scan'); await djClosed(); const l = baks(); if (!l.length) throw new Error('No hay ningún respaldo'); const d = path.join(bakDir(), l[l.length - 1]); const n = restore(d); fs.renameSync(path.join(d, 'indice.json'), path.join(d, 'usado.json')); return n; },
+  readTree: async () => {
+    const r = TEST ? { filePaths: [path.join(TEST, 'mias')] } : await dialog.showOpenDialog(win, { title: 'Elegí la carpeta que tiene adentro tus carpetas de música', properties: ['openDirectory'] }); const f = r.filePaths && r.filePaths[0]; if (!f) return pub();
+    const t = mine.readTree(f, newId); if (!t.length) throw new Error('Esa carpeta no tiene otras carpetas adentro'); S().tree = t; S().treeRoot = f; if (!S().dest) S().dest = f; cfg.save(200); return pub();
+  },
+  useTreeRoot: () => { if (S().treeRoot) { S().dest = S().treeRoot; cfg.save(200); } return pub(); },
   pickSerato: async () => { const r = await dialog.showOpenDialog(win, { title: 'Elegí tu carpeta _Serato_', properties: ['openDirectory'] }); const f = r.filePaths && r.filePaths[0]; if (f) { if (!/^_serato_$/i.test(path.basename(f))) throw new Error('La carpeta tiene que llamarse _Serato_'); S().seratoDir = f; cfg.save(200); } return pub(); },
   scan: () => { busy('apply', 'undo'); return scan(); },
   analyze: (ids, force) => { busy('apply', 'undo'); return analyze(ids, !!force); },
