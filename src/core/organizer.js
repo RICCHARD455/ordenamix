@@ -44,6 +44,31 @@ function generalize(items, o) {
   return { of: out, joined: joined.sort((a, b) => b.n - a.n), loose };
 }
 
+const EMPTY = new Set(['Sin año', 'Sin BPM', 'Sin analizar', 'Sin género', 'Artista desconocido']);
+/**
+ * Profundidad a medida: una carpeta se divide solo si tiene muchas canciones, y no se crean carpetas con dos o tres temas sueltos.
+ * list: [{ id, r }] ya con su género de carpeta. Devuelve Map(id -> carpetas).
+ */
+function deepFolders(list, levels, { max = 40, min = 5 } = {}) {
+  const out = new Map();
+  const split = (l, i, at) => {
+    if (i >= levels.length || (i && l.length <= max)) { for (const x of l) out.set(x.id, at); return; }
+    const by = new Map(); const rest = []; const put = (k, x) => (by.get(k) || by.set(k, []).get(k)).push(x);
+    for (const x of l) { const v = LEVELS[levels[i]].of(x.r); if (!v || (i && EMPTY.has(v))) rest.push(x); else put(v, x); }
+    if (i) {
+      for (const [k, b] of [...by]) if (b.length < min) { by.delete(k); rest.push(...b); }
+      if (levels[i] === 'year') { // los años con pocas canciones se juntan por década
+        const dec = new Map(); for (const x of rest) if (x.r.year) { const k = LEVELS.decade.of(x.r); (dec.get(k) || dec.set(k, []).get(k)).push(x); }
+        for (const [k, b] of dec) if (b.length >= min) { by.set(k, b); const s = new Set(b); for (let j = rest.length - 1; j >= 0; j--) if (s.has(rest[j])) rest.splice(j, 1); }
+      }
+      if (by.size === 1 && !rest.length) { split(l, i + 1, at); return; } // una sola carpeta adentro no ordena nada
+    }
+    for (const [k, b] of by) split(b, i + 1, [...at, k]);
+    if (rest.length) split(rest, i + 1, at);
+  };
+  split(list, 0, []); return out;
+}
+
 function matchesRule(r, c) {
   const inR = (v, a, b) => (!a && !b) || (v && (!a || v >= a) && (!b || v <= b));
   if (c.genres && c.genres.length && !c.genres.includes(r.genre) && !c.genres.includes(r.sub)) return false;
@@ -88,12 +113,21 @@ function buildPlan(items, o, groups = []) {
     }
   }
   const gen = generalize(items.filter((x) => !dup.has(x.t.id)), o);
+  let deep = new Map();
+  if (o.smart && !own) {
+    const groups_ = new Map(); // cada carpeta aparte (nueva, clásicos) se divide por su lado
+    for (const { t, r } of items) {
+      if (dup.has(t.id)) continue; const f = foldersFor(t, r, { ...o, levels: [] }); const c = (o.custom || []).length && !f.length ? '' : f[0] || '';
+      if (c && c !== r.epoch.name) continue; (groups_.get(c) || groups_.set(c, []).get(c)).push({ id: t.id, r: { ...r, ...gen.of.get(t.id) } });
+    }
+    for (const [c, l] of groups_) { const m = deepFolders(l, o.levels.filter((x) => LEVELS[x] && !(c && x === 'epoch')), o); for (const [id, f] of m) deep.set(id, c ? [c, ...f] : f); }
+  }
   const used = new Set();
   const ops = [];
   let bytes = 0;
   for (const { t, r } of items) {
     const isDup = dup.has(t.id);
-    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)]  : stay.has(t.id) && !(t.man && t.man.folder) ? stay.get(t.id).at : foldersFor(t, r, o, gen.of.get(t.id))).map((f) => safeName(f, 90));
+    const folders = (isDup ? [DUP_FOLDER, dup.get(t.id)]  : stay.has(t.id) && !(t.man && t.man.folder) ? stay.get(t.id).at : deep.get(t.id) || foldersFor(t, r, o, gen.of.get(t.id))).map((f) => safeName(f, 90));
     const ext = path.extname(t.path);
     const base = o.rename && r.title && !isDup ? safeName((r.artist ? `${r.artist} - ` : '') + r.title, 120) : safeName(path.basename(t.path, ext), 150);
     const dir = o.mode === 'lists' ? '' : path.join(o.dest, ...folders);
@@ -241,4 +275,4 @@ async function undo(journal, { writeTags, trash, onProgress = () => {} }) {
   return res;
 }
 
-module.exports = { movePlan, RELATED, generalize, LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };
+module.exports = { deepFolders, movePlan, RELATED, generalize, LEVELS, DUP_FOLDER, buildPlan, summarize, execute, undo, readJournal, matchesRule, foldersFor, safeMove, safeCopy };

@@ -9,7 +9,7 @@ const at = (r, o) => M.place(r, tree(), o).join('/');
 
 test('mis carpetas: cada canción va a la que corresponde por el nombre de la carpeta', () => {
   assert.equal(at(song('Cuarteto', 2026)), 'CUARTETO/CUARTETO 2026'); assert.equal(at(song('Cuarteto', 1999)), 'CUARTETO/CUARTETO CLASICO'); assert.equal(at(song('Cumbia', 2025, 'Cumbia villera')), 'CUMBIA/2025');
-  assert.equal(at(song('Reggaetón', 2020)), 'REGGAETON/REGGAETON NO TAN VIEJO'); assert.equal(at(song('Hip-Hop', 2001)), 'TRAP, RAP/RAP'); assert.equal(at(song('Trap y Urbano', 2025, 'Trap argentino')), 'TRAP, RAP/TRAP 2025'); assert.equal(at(song('Electrónica', 2010, 'House')), 'ELECTRONICA/FUNK HOUSE');
+  assert.equal(at(song('Reggaetón', 2020)), 'REGGAETON/REGGAETON NO TAN VIEJO'); assert.equal(at(song('Hip-Hop', 2001)), 'TRAP, RAP/RAP'); assert.equal(at(song('Trap y Urbano', 2025, 'Trap argentino')), 'TRAP, RAP/TRAP 2025'); assert.equal(at(song('Electrónica', 2010, 'Funky House')), 'ELECTRONICA/FUNK HOUSE');
   assert.equal(at(song('Salsa', 1990)), '_Otros/Salsa'); assert.equal(at(song('Cumbia', 0)), 'CUMBIA'); assert.ok(!tree().some((f) => f.path[0] === '_Repetidas')); assert.equal(M.hasRule(tree().find((f) => f.path[0] === 'ENTRADA XV')), false);
 });
 test('mis carpetas: años que faltan y clásicos a gusto de cada uno', () => {

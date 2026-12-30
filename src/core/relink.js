@@ -74,7 +74,7 @@ function finder({ moves, files, exists, home = '' }) {
 
 /** dirs: [{ dir: carpeta _Serato_, root: raíz del disco («C:\\» o «/») }] */
 function relink(dirs, { moves, files, backup, home = '', exists = fs.existsSync, dry = false }) {
-  const find = finder({ moves, files, exists, home }); const res = { crates: 0, songs: 0, lost: new Set(), away: new Set(), errors: [], files: [] }; const jobs = []; const fixed = new Set();
+  const find = finder({ moves, files, exists, home }); const res = { total: 0, crates: 0, songs: 0, lost: new Set(), away: new Set(), errors: [], files: [] }; const jobs = []; const fixed = new Set();
   for (const { dir, root } of dirs) {
     const sub = path.join(dir, 'Subcrates'); const list = fs.existsSync(sub) ? fs.readdirSync(sub).filter((f) => /\.crate$/i.test(f)).map((f) => [path.join(sub, f), 'crate']) : [];
     if (fs.existsSync(path.join(dir, DB))) list.push([path.join(dir, DB), 'db']);
@@ -83,6 +83,7 @@ function relink(dirs, { moves, files, backup, home = '', exists = fs.existsSync,
       const abs = path.join(root, p); const to = find(abs); if (!to) return to; if (winDrive(to) !== winDrive(root)) { res.away.add(to); return ''; } fixed.add(abs.toLowerCase()); return seratoPath(to);
     };
     for (const [file, kind] of list) {
+      if (kind === 'crate' && !/^OrdenaMix(?:%%|\.|\s)/.test(path.basename(file))) res.total++;
       try { const old = fs.readFileSync(file); const r = rewrite(old, kind, look); if (kind === 'crate') for (const x of r.lost) res.lost.add(path.basename(x)); if (r.changed) { jobs.push({ file, dir, kind, buf: r.buf }); if (kind === 'crate') res.crates++; } } catch (e) { res.errors.push({ path: path.basename(file), error: e.message }); }
     }
   }

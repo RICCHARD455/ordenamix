@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.8.0
+
+- Organizar, más claro: elegís una forma de ordenar, la ves explicada con una canción tuya y al lado aparece cómo quedarían tus carpetas. Cambia al instante y no se toca nada hasta que confirmes.
+- Tus crates de Serato no cambian al mover música: siguen con las mismas canciones y en el mismo orden, y la app lo comprueba al terminar. Los crates nuevos con tus carpetas ahora son opcionales y van aparte.
+- Encuentra muchos más géneros sin internet, con pistas de tus propias carpetas, del título y de los otros temas del artista.
+- Profundiza donde hay mucha música y simplifica donde hay poca: se terminaron las carpetas con uno o dos temas. Vos elegís cuánto dividir.
+- Estilos nuevos: Funky House, Jazz House, Cumbia bolichera, Cumbia RKT y Cumbia clásica.
+- Más rápida con bibliotecas grandes: guarda solo lo que cambió y busca repetidas en la mitad del tiempo.
+
 ## 1.7.2
 
 - Crates de Serato: ahora también encuentra las canciones si después de organizar moviste carpetas enteras con el Explorador, o si los crates vienen de otra PC con otro usuario de Windows.

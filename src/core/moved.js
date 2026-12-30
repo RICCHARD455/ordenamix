@@ -1,8 +1,8 @@
 'use strict';
 // Reconoce canciones que alguien cambió de carpeta por fuera de la app: mismo nombre y tamaño, en la carpeta más parecida.
-const path = require('path');
-const key = (p, size) => `${path.basename(p).toLowerCase()}|${size}`;
-const dirs = (p) => path.dirname(p).toLowerCase().split(/[\\/]/).filter(Boolean);
+const parts = (p) => p.toLowerCase().split(/[\\/]/).filter(Boolean);
+const key = (p, size) => `${parts(p).pop()}|${size}`;
+const dirs = (p) => parts(p).slice(0, -1);
 const tail = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++; return n; };
 
 /** lost: canciones que ya no están; found: archivos sin dueño. Las dos con { path, size }. Devuelve Map(archivo -> canción). */

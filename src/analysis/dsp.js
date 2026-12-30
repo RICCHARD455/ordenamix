@@ -585,10 +585,14 @@
   var POP = new Uint8Array(65536);
   for (var q = 1; q < 65536; q++) POP[q] = POP[q >> 1] + (q & 1);
 
+  // Al buscar repetidas la misma huella se compara cientos de veces: se decodifica una sola.
+  var decoded = new Map();
   function words(fp) {
+    var hit = decoded.get(fp); if (hit) return hit;
     var b = fromBase64(fp), w = new Uint16Array(b.length >> 1);
     for (var i = 0; i < w.length; i++) w[i] = b[2 * i] | (b[2 * i + 1] << 8);
-    return w;
+    if (decoded.size > 60000) decoded.clear();
+    decoded.set(fp, w); return w;
   }
 
   // 0 = sin relación, 1 = idénticas. Se descuenta la coincidencia esperable por azar.

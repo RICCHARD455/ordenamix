@@ -44,13 +44,13 @@ La app no toca la base de datos del programa de DJ, con una sola excepción: en 
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\OrdenaMix-Instalador-1.7.2.exe
+Get-FileHash .\OrdenaMix-Instalador-1.8.0.exe
 ```
 
 El resultado tiene que ser igual al que figura en `SHA256SUMS.txt`. Con [GitHub CLI](https://cli.github.com) también podés confirmar que el archivo salió de este código:
 
 ```powershell
-gh attestation verify .\OrdenaMix-Instalador-1.7.2.exe --repo RICCHARD455/ordenamix
+gh attestation verify .\OrdenaMix-Instalador-1.8.0.exe --repo RICCHARD455/ordenamix
 ```
 
 ## Cómo cuida tu música

@@ -10,6 +10,9 @@ const DEFAULTS = {
   trustTagBpm: true, trustTagGenre: true, precise: true, country: 'ar',
 };
 
+// Subgéneros que son casi un género: si hay una pista más fina, se usa.
+const WIDE = new Set(['House', 'Techno', 'Trap', 'EDM y Big Room', 'Rock alternativo', 'Urbano pop']);
+
 const validYear = (y, now) => { const n = parseInt(y, 10); return n >= 1900 && n <= now + 1 ? n : 0; };
 
 function resolveYear(t, now) {
@@ -44,9 +47,17 @@ function speedOf(bpm, s) {
   return { id: 'mid', name: 'Media' };
 }
 
-function resolve(t, settings, now = new Date().getFullYear()) {
+// Leer nombre, artista y versión es lo más caro: se recuerda mientras no cambien los datos.
+const seen = new WeakMap();
+function who(t) {
+  const c = seen.get(t); if (c && c.tag === t.tag && c.name === t.name && c.man === t.man) return c.id;
+  const id = identify(t); seen.set(t, { tag: t.tag, name: t.name, man: t.man, id }); return id;
+}
+
+/** clue: pistas de la propia biblioteca (ver clues.js), opcional. */
+function resolve(t, settings, now = new Date().getFullYear(), clue = null) {
   const s = { ...DEFAULTS, ...settings };
-  const id = identify(t);
+  const id = who(t);
   const man = t.man || {};
   const { year, from: yearFrom } = resolveYear(t, now);
 
@@ -57,8 +68,9 @@ function resolve(t, settings, now = new Date().getFullYear()) {
     for (const g of (t.on && t.on.genres) || []) cands.push(g);
     const hint = artistHint(id.main);
     if (hint) cands.push({ raw: hint.sub || hint.genre, weight: 2.5, source: 'artista' });
+    if (clue) cands.push(...clue.cands);
     const g = cands.length ? pickGenre(cands) : null;
-    if (g) { genre = g.genre; sub = g.sub || ''; genreFrom = g.source; }
+    if (g) { genre = g.genre; sub = g.sub || ''; genreFrom = g.source; if (clue && (!sub || WIDE.has(sub))) sub = clue.sub(genre) || sub; }
   }
 
   const an = t.an || {};
@@ -79,4 +91,4 @@ function resolve(t, settings, now = new Date().getFullYear()) {
 
 const energyFolder = (e) => (e ? `${e} ${ENERGY[e]}` : 'Sin analizar');
 
-module.exports = { ENERGY, DEFAULTS, resolve, epochOf, speedOf, energyFolder, norm };
+module.exports = { ENERGY, DEFAULTS, resolve, who, epochOf, speedOf, energyFolder, norm };
